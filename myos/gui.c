@@ -1,5 +1,6 @@
 #include "kernel.h"
 #include "include/display.h"
+#include "filesystem_new.h"
 
 #define GUI_GRAY 0xC0C0C0
 #define GUI_DARK 0x808080
@@ -27,11 +28,22 @@ typedef struct {
 } GuiWindow;
 typedef struct {
     char text[GUI_TEXT_CAPACITY];
+    char filename[64];
     int length;
     int cursor;
 } GuiDocument;
 
 static GuiDocument documents[GUI_MAX_WINDOWS];
+static int gui_save_document(int index) {
+    GuiDocument* doc = &documents[index];
+    if (doc->filename[0] == '\0') return 0;
+    int fd = vfs_open(doc->filename,FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    if (fd < 0) return 0;
+    int result = vfs_write(fd, doc->text, doc->length);
+    vfs_close(fd);
+
+    return result == doc->length;
+}
 static void gui_draw_beveled_rect(int x, int y, int w, int h,
                                   uint32_t light, uint32_t dark) {
     display_draw_rect((uint32_t)x, (uint32_t)y,
@@ -189,16 +201,28 @@ static void gui_draw_notepad(int wx, int wy, int w, int h,
                              int focused) {
     gui_draw_window(wx, wy, w, h, screen_width, screen_height);
     display_draw_rect((uint32_t)(wx + 9),
-                      (uint32_t)(wy + 35),
-                      (uint32_t)(w - 18),
-                      (uint32_t)(h - 44),
-                      0xFFFFFF);
-
+                  (uint32_t)(wy + 24),
+                  (uint32_t)(w - 18),
+                  18u,
+                  GUI_GRAY);
+    display_draw_text((uint32_t)(wx + 16),
+                  (uint32_t)(wy + 26),
+                  "File", GUI_BLACK);
+    display_draw_text((uint32_t)(wx + 56),
+                  (uint32_t)(wy + 26),
+                  "Edit", GUI_BLACK);
+    display_draw_text((uint32_t)(wx + 96),
+                  (uint32_t)(wy + 26),
+                  "Help", GUI_BLACK);
+    display_draw_rect((uint32_t)(wx + 9),
+                  (uint32_t)(wy + 43),
+                  (uint32_t)(w - 18),
+                  (uint32_t)(h - 52),
+                  0xFFFFFF);
     int text_x = wx + 14;
-    int text_y = wy + 39;
+    int text_y = wy + 47;
     int max_columns = (w - 32) / 9;
-    int max_rows = (h - 52) / 16;
-
+    int max_rows = (h - 60) / 16;
     if (max_columns > 127) max_columns = 127;
 
     if (max_columns <= 0 || max_rows <= 0) return;
@@ -261,6 +285,23 @@ static void gui_draw_notepad(int wx, int wy, int w, int h,
         }
     }
 }
+static void gui_draw_file_menu(int wx, int wy) {
+    int x = wx + 9;
+    int y = wy + 42;
+
+    display_draw_rect(x, y, 112, 116, GUI_GRAY);
+    gui_draw_beveled_rect(x, y, 112, 116, GUI_LIGHT, GUI_BLACK);
+
+    display_draw_text(x + 10, y + 9, "New", GUI_BLACK);
+    display_draw_text(x + 10, y + 29, "Open...", GUI_BLACK);
+
+    display_draw_rect(x + 5, y + 53, 102, 1, GUI_DARK);
+
+    display_draw_text(x + 10, y + 64, "Save", GUI_BLACK);
+    display_draw_text(x + 10, y + 84, "Save As...", GUI_BLACK);
+
+    display_draw_rect(x + 5, y + 106, 102, 1, GUI_DARK);
+}
 void gui_run_test_window(void) {
     char* video = display_text_buffer();
     display_hide_mouse(video);
@@ -280,6 +321,7 @@ void gui_run_test_window(void) {
         documents[i].length = 0;
         documents[i].cursor = 0;
         documents[i].text[0] = '\0';
+        documents[i].filename[0] = '\0';
     }
     int active = 0;
     int next_z = 1;
@@ -305,6 +347,10 @@ void gui_run_test_window(void) {
     int cursor_blink_counter = 0;
     int cursor_visible = 1;
     int applications_menu_open = 0;
+    int file_menu_open = 0;
+    int save_as_open = 0;
+    char save_as_name[64] = "";
+    int save_as_length = 0;
     int shift = 0;
     int mouse_x = (int)screen_width / 2;
     int mouse_y = (int)screen_height / 2;
@@ -332,6 +378,8 @@ void gui_run_test_window(void) {
                             windows[i].w, windows[i].h,
                             screen_width, screen_height,
                             &documents[i], i==active&&cursor_visible);
+                        if (i == active && file_menu_open) 
+                            gui_draw_file_menu(windows[i].x, windows[i].y);
                     }
                 }
             }
@@ -428,11 +476,58 @@ void gui_run_test_window(void) {
                                          gui_rect_contains(mouse_x, mouse_y,
                                                            w->x + w->w - 14,
                                                            w->y + w->h - 14, 14, 14);
-                        int title_hit = gui_rect_contains(mouse_x, mouse_y,
-                                                           w->x, w->y, w->w, 22);
-                        if (close_hit) {
+                        int title_hit = gui_rect_contains(mouse_x, mouse_y,w->x, w->y, w->w, 22);
+                        int file_button_hit = w->type == 1 && gui_rect_contains(mouse_x, mouse_y,w->x + 9, w->y + 24, 40, 18);
+                        int file_dropdown_hit = w->type == 1 && file_menu_open &&gui_rect_contains(mouse_x, mouse_y,w->x + 9, w->y + 42, 112, 116);
+                        if (file_dropdown_hit) {
+                            int item_y = mouse_y - (w->y + 42);
+                            if (item_y < 24) {
+                                for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+                                    if (!windows[i].used) {
+                                        windows[i].used = 1;
+                                        windows[i].type = 1;
+                                        windows[i].x = 100 + i * 18;
+                                        windows[i].y = 80 + i * 18;
+                                        windows[i].w = 320;
+                                        windows[i].h = 200;
+                                        windows[i].maximized = 0;
+                                        windows[i].z = next_z++;
+                                        documents[i].length = 0;
+                                        documents[i].cursor = 0;
+                                        documents[i].text[0] = '\0';
+                                        documents[i].filename[0] = '\0';
+                                        active = i;
+                                        cursor_visible = 1;
+                                        cursor_blink_counter = 0;
+                                        break;
+                                    }
+                            }
+                            } else if (item_y < 48) {
+                                save_as_open = 1;
+                                save_as_length = 0;
+                                save_as_name[0] = '\0';
+                            } else if (item_y < 72) {
+                                if (documents[active].filename[0] != '\0')
+                                    gui_save_document(active);
+                                else {
+                                    save_as_open = 1;
+                                    save_as_length = 0;
+                                    save_as_name[0] = '\0';
+                                }
+                            } else {
+                                save_as_open = 1;
+                                save_as_length = 0;
+                                save_as_name[0] = '\0';
+                            }
+                        file_menu_open = 0;
+                        } else if (file_button_hit) {
+                            file_menu_open = !file_menu_open;
+                        } else if (file_menu_open) {
+                            file_menu_open = 0;
+                        }
+                        else if (close_hit)
                             w->used = 0;
-                        } else if (max_hit) {
+                        else if (max_hit) {
                             if (w->maximized) {
                                 w->x = w->restore_x;
                                 w->y = w->restore_y;
