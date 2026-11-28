@@ -185,7 +185,8 @@ static void gui_draw_window(int wx, int wy, int w, int h,
 static void gui_draw_notepad(int wx, int wy, int w, int h,
                              uint32_t screen_width,
                              uint32_t screen_height,
-                             GuiDocument* document) {
+                             GuiDocument* document,
+                             int focused) {
     gui_draw_window(wx, wy, w, h, screen_width, screen_height);
     display_draw_rect((uint32_t)(wx + 9),
                       (uint32_t)(wy + 35),
@@ -225,6 +226,38 @@ static void gui_draw_notepad(int wx, int wy, int w, int h,
 
         if (row < max_rows && c != '\n' && c != '\0') {
             line[column++] = c;
+        }
+    }
+    if (focused) {
+        int cursor_row = 0;
+        int cursor_column = 0;
+
+        for (int i = 0; i < document->cursor; i++) {
+            char c = document->text[i];
+
+            if (c == '\n') {
+                cursor_row++;
+                cursor_column = 0;
+            } else {
+                if (cursor_column >= max_columns) {
+                    cursor_row++;
+                    cursor_column = 0;
+                }
+
+                cursor_column++;
+            }
+        }
+
+        if (cursor_column >= max_columns) {
+            cursor_row++;
+            cursor_column = 0;
+        }
+
+        if (cursor_row < max_rows) {
+            int cursor_x = text_x + cursor_column * 9;
+            int cursor_y = text_y + cursor_row * 16;
+
+            display_draw_rect((uint32_t)cursor_x,(uint32_t)cursor_y,2u, 16u, GUI_BLACK);
         }
     }
 }
@@ -269,12 +302,19 @@ void gui_run_test_window(void) {
     int resize_start_w = 0;
     int resize_start_h = 0;
     int start_menu_open = 0;
+    int cursor_blink_counter = 0;
+    int cursor_visible = 1;
     int applications_menu_open = 0;
     int shift = 0;
     int mouse_x = (int)screen_width / 2;
     int mouse_y = (int)screen_height / 2;
 
     while (1) {
+        cursor_blink_counter++;
+        if (cursor_blink_counter >= 9) {
+            cursor_blink_counter = 0;
+            cursor_visible = !cursor_visible;
+        }
         MouseState mouse;
         unsigned char scancode;
 
@@ -291,7 +331,7 @@ void gui_run_test_window(void) {
                         gui_draw_notepad(windows[i].x, windows[i].y,
                             windows[i].w, windows[i].h,
                             screen_width, screen_height,
-                            &documents[i]);
+                            &documents[i], i==active&&cursor_visible);
                     }
                 }
             }
@@ -328,6 +368,8 @@ void gui_run_test_window(void) {
                             documents[i].cursor = 0;
                             documents[i].text[0] = '\0';
                             active = i;
+                            cursor_visible = 1;
+                            cursor_blink_counter = 0;
                             break;
                         }
                     }
@@ -367,6 +409,10 @@ void gui_run_test_window(void) {
                                                   w->x, w->y, w->w, w->h)) {
                                 active = i;
                                 w->z = next_z++;
+                                if (w->type == 1) {
+                                    cursor_visible = 1;
+                                    cursor_blink_counter = 0;
+                                }
                             }
                         }
                     }
@@ -452,6 +498,8 @@ void gui_run_test_window(void) {
                 active >= 0 &&
                 windows[active].used &&
                 windows[active].type == 1) {
+            cursor_visible = 1;
+            cursor_blink_counter = 0;
             GuiDocument* doc = &documents[active];
             if (scancode == 0x0E) {
                 if (doc->cursor > 0) {
