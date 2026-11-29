@@ -386,6 +386,66 @@ static void gui_draw_notepad(int wx, int wy, int w, int h,
         }
     }
 }
+static void gui_get_cursor_position(const GuiDocument* doc, int max_columns,
+                                   int* target_row, int* target_column) {
+    int row = 0;
+    int column = 0;
+
+    for (int i = 0; i < doc->cursor; i++) {
+        char c = doc->text[i];
+
+        if (c == '\n') {
+            row++;
+            column = 0;
+        } else {
+            if (column >= max_columns) {
+                row++;
+                column = 0;
+            }
+            column++;
+        }
+    }
+
+    if (column >= max_columns) {
+        row++;
+        column = 0;
+    }
+
+    *target_row = row;
+    *target_column = column;
+}
+
+static int gui_get_cursor_index(const GuiDocument* doc, int max_columns,int target_row, int target_column) {
+    int row = 0;
+    int column = 0;
+
+    for (int i = 0; i <= doc->length; i++) {
+        if (row == target_row && column >= target_column)
+            return i;
+
+        if (i == doc->length)
+            break;
+
+        char c = doc->text[i];
+
+        if (c == '\n') {
+            if (row == target_row)
+                return i;
+            row++;
+            column = 0;
+        } else {
+            if (column >= max_columns) {
+                if (row == target_row)
+                    return i;
+                row++;
+                column = 0;
+            }
+            column++;
+        }
+    }
+
+    return doc->length;
+}
 static void gui_draw_file_menu(int wx, int wy) {
     int x = wx + 9;
     int y = wy + 42;
@@ -505,6 +565,7 @@ void gui_run_test_window(void) {
     int save_as_length = 0;
     int shift = 0;
     int ctrl = 0;
+    int extended_key = 0;
     int mouse_x = (int)screen_width / 2;
     int mouse_y = (int)screen_height / 2;
 
@@ -772,11 +833,47 @@ void gui_run_test_window(void) {
             }
         }
         if (keyboard_pop_scancode(&scancode)) {
-            if (scancode == 0x01) {
+            int was_extended = extended_key;
+            if (scancode == 0xE0) 
+                extended_key = 1;
+            else if (extended_key)
+                extended_key = 0;
+            else if (scancode == 0x01) {
                 if (save_as_open)
                     save_as_open = 0;
                 else
                     break;
+            }
+            if (was_extended) {
+                if (!(scancode & 0x80) &&
+                    active >= 0 && windows[active].used &&
+                    windows[active].type == 1 &&!save_as_open && !open_dialog) {
+                    GuiDocument* doc = &documents[active];
+
+                    int max_columns = (windows[active].w - 32) / 9;
+                    if (max_columns > 127) max_columns = 127;
+
+                    if (max_columns > 0) {
+                        int row;
+                        int column;
+                        gui_get_cursor_position(doc, max_columns, &row, &column);
+
+                        cursor_visible = 1;
+                        cursor_blink_counter = 0;
+                        if (scancode == 0x4B && doc->cursor > 0) {
+                            doc->cursor--;
+                        } else if (scancode == 0x4D && doc->cursor < doc->length) {
+                            doc->cursor++;
+                        } else if (scancode == 0x48 && row > 0) {
+                            doc->cursor = gui_get_cursor_index(
+                                doc, max_columns, row - 1, column);
+                        } else if (scancode == 0x50) {
+                            doc->cursor = gui_get_cursor_index(
+                                doc, max_columns, row + 1, column);
+                        }
+                    }
+                }
+                scancode = 0xFF;
             }
             if (scancode == 0x2A || scancode == 0x36) 
                 shift = 1;
