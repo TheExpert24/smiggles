@@ -31,6 +31,7 @@ typedef struct {
     char filename[64];
     int length;
     int cursor;
+    int modified;
 } GuiDocument;
 
 static GuiDocument documents[GUI_MAX_WINDOWS];
@@ -39,10 +40,87 @@ static int gui_save_document(int index) {
     if (doc->filename[0] == '\0') return 0;
     int fd = vfs_open(doc->filename,FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
     if (fd < 0) return 0;
-    int result = vfs_write(fd, doc->text, doc->length);
+    int result = 0;
+    if (doc->length > 0)
+        result = vfs_write(fd, doc->text, doc->length);
+    vfs_close(fd);
+    if (result != doc->length)
+        return 0;
+    doc->modified = 0;
+    return 1;
+}
+static int gui_load_document(int index, const char* filename) {
+    GuiDocument* doc = &documents[index];
+
+    int fd = vfs_open(filename, FS_O_READ);
+    if (fd < 0) return 0;
+
+    int length = vfs_read(fd, doc->text, GUI_TEXT_CAPACITY - 1);
     vfs_close(fd);
 
-    return result == doc->length;
+    if (length < 0) return 0;
+
+    doc->text[length] = '\0';
+    doc->length = length;
+    doc->cursor = 0;
+    doc->modified = 0;
+
+    int i = 0;
+    while (filename[i] != '\0' && i < 63) {
+        doc->filename[i] = filename[i];
+        i++;
+    }
+    doc->filename[i] = '\0';
+
+    return 1;
+}
+static int gui_save_as_document(int index, const char* filename) {
+    GuiDocument* doc = &documents[index];
+
+    if (filename[0] == '\0') return 0;
+
+    char path[80];
+    int len = 0;
+
+    while (filename[len] != '\0' && len < 59) {
+        path[len] = filename[len];
+        len++;
+    }
+
+    path[len] = '\0';
+
+    int has_extension = 0;
+
+    if (len >= 4 &&
+        path[len - 4] == '.' &&
+        path[len - 3] == 't' &&
+        path[len - 2] == 'x' &&
+        path[len - 1] == 't') {
+        has_extension = 1;
+    }
+
+    if (!has_extension) {
+        path[len++] = '.';
+        path[len++] = 't';
+        path[len++] = 'x';
+        path[len++] = 't';
+        path[len] = '\0';
+    }
+
+    int old_length = 0;
+    while (doc->filename[old_length] != '\0' && old_length < 63)
+        old_length++;
+
+    for (int i = 0; i <= len; i++)
+        doc->filename[i] = path[i];
+
+    if (!gui_save_document(index)) {
+        for (int i = 0; i <= old_length; i++)
+            doc->filename[i] = '\0';
+        return 0;
+    }
+
+    return 1;
 }
 static void gui_draw_beveled_rect(int x, int y, int w, int h,
                                   uint32_t light, uint32_t dark) {
@@ -200,6 +278,30 @@ static void gui_draw_notepad(int wx, int wy, int w, int h,
                              GuiDocument* document,
                              int focused) {
     gui_draw_window(wx, wy, w, h, screen_width, screen_height);
+    char window_title[96];
+    int title_length = 0;
+    if (document->filename[0] == '\0') {
+        const char* name = "Untitled document";
+        while (name[title_length] != '\0') {
+            window_title[title_length] = name[title_length];
+            title_length++;
+        }
+    } else {
+        while (document->filename[title_length] != '\0' && title_length < 63) {
+            window_title[title_length] = document->filename[title_length];
+            title_length++;
+        }
+    }
+    const char* suffix = " - Notepad";
+    for (int i = 0; suffix[i] != '\0'; i++)
+        window_title[title_length++] = suffix[i];
+    window_title[title_length] = '\0';
+    display_draw_rect(wx + 6, wy + 3, w - 50, 18, GUI_BLUE);
+    display_draw_text(wx + 10, wy + 5, window_title, GUI_LIGHT);
+    if (document->modified) {
+        int dot_x = wx + 10 + title_length * 9 + 6;
+        display_draw_rect(dot_x, wy + 9, 6, 6, 0xFF0000);
+    }
     display_draw_rect((uint32_t)(wx + 9),
                   (uint32_t)(wy + 24),
                   (uint32_t)(w - 18),
@@ -302,6 +404,53 @@ static void gui_draw_file_menu(int wx, int wy) {
 
     display_draw_rect(x + 5, y + 106, 102, 1, GUI_DARK);
 }
+static void gui_draw_save_as_dialog(int screen_width, int screen_height,
+                                    const char* filename) {
+    int x = screen_width / 2 - 130;
+    int y = screen_height / 2 - 65;
+
+    display_draw_rect(x, y, 260, 130, GUI_GRAY);
+    gui_draw_beveled_rect(x, y, 260, 130, GUI_LIGHT, GUI_BLACK);
+
+    display_draw_text(x + 12, y + 12, "Save As", GUI_BLACK);
+    display_draw_text(x + 12, y + 40, "Filename:", GUI_BLACK);
+
+    display_draw_rect(x + 12, y + 58, 236, 22, GUI_LIGHT);
+    gui_draw_beveled_rect(x + 12, y + 58, 236, 22, GUI_DARK, GUI_LIGHT);
+
+    display_draw_text(x + 17, y + 62, filename, GUI_BLACK);
+
+    display_draw_rect(x + 155, y + 94, 40, 24, GUI_GRAY);
+    gui_draw_beveled_rect(x + 155, y + 94, 40, 24, GUI_LIGHT, GUI_DARK);
+    display_draw_text(x + 164, y + 99, "Save", GUI_BLACK);
+
+    display_draw_rect(x + 200, y + 94, 48, 24, GUI_GRAY);
+    gui_draw_beveled_rect(x + 200, y + 94, 48, 24, GUI_LIGHT, GUI_DARK);
+    display_draw_text(x + 205, y + 99, "Cancel", GUI_BLACK);
+}
+static void gui_draw_open_dialog(int screen_width, int screen_height,const char* filename) {
+    int x = screen_width / 2 - 130;
+    int y = screen_height / 2 - 65;
+
+    display_draw_rect(x, y, 260, 130, GUI_GRAY);
+    gui_draw_beveled_rect(x, y, 260, 130, GUI_LIGHT, GUI_BLACK);
+
+    display_draw_text(x + 12, y + 12, "Open", GUI_BLACK);
+    display_draw_text(x + 12, y + 40, "Filename:", GUI_BLACK);
+
+    display_draw_rect(x + 12, y + 58, 236, 22, GUI_LIGHT);
+    gui_draw_beveled_rect(x + 12, y + 58, 236, 22, GUI_DARK, GUI_LIGHT);
+
+    display_draw_text(x + 17, y + 62, filename, GUI_BLACK);
+
+    display_draw_rect(x + 155, y + 94, 40, 24, GUI_GRAY);
+    gui_draw_beveled_rect(x + 155, y + 94, 40, 24, GUI_LIGHT, GUI_DARK);
+    display_draw_text(x + 164, y + 99, "Open", GUI_BLACK);
+
+    display_draw_rect(x + 200, y + 94, 48, 24, GUI_GRAY);
+    gui_draw_beveled_rect(x + 200, y + 94, 48, 24, GUI_LIGHT, GUI_DARK);
+    display_draw_text(x + 205, y + 99, "Cancel", GUI_BLACK);
+}
 void gui_run_test_window(void) {
     char* video = display_text_buffer();
     display_hide_mouse(video);
@@ -322,6 +471,7 @@ void gui_run_test_window(void) {
         documents[i].cursor = 0;
         documents[i].text[0] = '\0';
         documents[i].filename[0] = '\0';
+        documents[i].modified = 0;
     }
     int active = 0;
     int next_z = 1;
@@ -350,8 +500,12 @@ void gui_run_test_window(void) {
     int file_menu_open = 0;
     int save_as_open = 0;
     char save_as_name[64] = "";
+    int open_dialog = 0;
+    char open_name[64] = "";
+    int open_length = 0;
     int save_as_length = 0;
     int shift = 0;
+    int ctrl = 0;
     int mouse_x = (int)screen_width / 2;
     int mouse_y = (int)screen_height / 2;
 
@@ -386,6 +540,10 @@ void gui_run_test_window(void) {
         }
         gui_draw_start_menu(start_menu_open);
         gui_draw_applications_menu(applications_menu_open);
+        if (save_as_open)
+            gui_draw_save_as_dialog(screen_width, screen_height, save_as_name);
+        if (open_dialog)
+            gui_draw_open_dialog(screen_width, screen_height, open_name);
         gui_draw_cursor(mouse_x, mouse_y);
         display_present_framebuffer();
 
@@ -395,6 +553,33 @@ void gui_run_test_window(void) {
 
             if ((mouse.changed_buttons & 1u) &&
                 (mouse.buttons & 1u)) {
+                if (save_as_open) {
+                    int dialog_x = (int)screen_width / 2 - 130;
+                    int dialog_y = (int)screen_height / 2 - 65;
+                    if (gui_rect_contains(mouse_x, mouse_y,dialog_x + 155, dialog_y + 94, 40, 24)) {
+                        if (active >= 0 && windows[active].used && windows[active].type == 1) {
+                            if (gui_save_as_document(active, save_as_name))
+                                save_as_open = 0;
+                        }
+                    } else if (gui_rect_contains(mouse_x, mouse_y,dialog_x + 200, dialog_y + 94, 48, 24)) {
+                        save_as_open = 0;
+                    }
+                }
+                else if (open_dialog) {
+                    int dialog_x = (int)screen_width / 2 - 130;
+                    int dialog_y = (int)screen_height / 2 - 65;
+
+                    if (gui_rect_contains(mouse_x, mouse_y,dialog_x + 155, dialog_y + 94,40, 24)) {
+                        if (active >= 0 && windows[active].used &&
+                            windows[active].type == 1) {
+                            if (gui_load_document(active, open_name))
+                                open_dialog = 0;
+                        }
+                    } else if (gui_rect_contains(mouse_x, mouse_y,dialog_x + 200, dialog_y + 94,48, 24)) {
+                        open_dialog = 0;
+                    }
+                }
+                else {
                 if (gui_rect_contains(mouse_x, mouse_y, 8, 10, 82, 28)) {
                     start_menu_open = !start_menu_open;
                     applications_menu_open = 0;
@@ -418,6 +603,8 @@ void gui_run_test_window(void) {
                             active = i;
                             cursor_visible = 1;
                             cursor_blink_counter = 0;
+                            documents[i].modified = 0;
+                            documents[i].filename[0] = '\0';
                             break;
                         }
                     }
@@ -499,13 +686,14 @@ void gui_run_test_window(void) {
                                         active = i;
                                         cursor_visible = 1;
                                         cursor_blink_counter = 0;
+                                        documents[i].modified = 0;
                                         break;
                                     }
-                            }
+                                }
                             } else if (item_y < 48) {
-                                save_as_open = 1;
-                                save_as_length = 0;
-                                save_as_name[0] = '\0';
+                                open_dialog = 1;
+                                open_length = 0;
+                                open_name[0] = '\0';
                             } else if (item_y < 72) {
                                 if (documents[active].filename[0] != '\0')
                                     gui_save_document(active);
@@ -559,6 +747,7 @@ void gui_run_test_window(void) {
                     }
                 }
             }
+        }
             if ((mouse.changed_buttons & 1u) &&
                 !(mouse.buttons & 1u)) {
                 dragging = 0;
@@ -584,52 +773,103 @@ void gui_run_test_window(void) {
             }
         }
         if (keyboard_pop_scancode(&scancode)) {
-            if (scancode == 0x01) break;
+            if (scancode == 0x01) {
+                if (save_as_open)
+                    save_as_open = 0;
+                else
+                    break;
+            }
             if (scancode == 0x2A || scancode == 0x36) 
                 shift = 1;
             else if (scancode == 0xAA || scancode == 0xB6) 
                 shift = 0;
-            else if (!(scancode & 0x80) &&
-                active >= 0 &&
-                windows[active].used &&
-                windows[active].type == 1) {
-            cursor_visible = 1;
-            cursor_blink_counter = 0;
-            GuiDocument* doc = &documents[active];
-            if (scancode == 0x0E) {
-                if (doc->cursor > 0) {
-                    doc->cursor--;
-                    doc->length--;
-                    for (int j = doc->cursor; j < doc->length; j++) 
-                        doc->text[j] = doc->text[j + 1];
-                    doc->text[doc->length] = '\0';
-            }
-            } else if (scancode == 0x1C) {
-                if (doc->length < GUI_TEXT_CAPACITY - 1) {
-                    for (int j = doc->length; j > doc->cursor; j--) 
-                        doc->text[j] = doc->text[j - 1];
-
-                    doc->text[doc->cursor] = '\n';
-                    doc->cursor++;
-                    doc->length++;
-                    doc->text[doc->length] = '\0';
+            else if (scancode == 0x1D)
+                ctrl = 1;
+            else if (scancode == 0x9D)
+                ctrl = 0;
+            else if (ctrl && scancode == 0x1F) {
+                if (active >= 0 && windows[active].used &&
+                    windows[active].type == 1) {
+                    if (documents[active].filename[0] != '\0')
+                        gui_save_document(active);
+                    else {
+                        save_as_open = 1;
+                        save_as_length = 0;
+                        save_as_name[0] = '\0';
+                    }
                 }
-            } else {
-                char c = scancode_to_char(scancode, shift);
-                if (c >= 32 && c <= 126 && doc->length < GUI_TEXT_CAPACITY - 1) {
-                    for (int j = doc->length; j > doc->cursor; j--) 
-                        doc->text[j] = doc->text[j - 1];
-                    doc->text[doc->cursor] = c;
-                    doc->cursor++;
-                    doc->length++;
-                    doc->text[doc->length] = '\0';
+            }
+            else if (save_as_open && !(scancode & 0x80)) {
+                if (scancode == 0x0E) {
+                    if (save_as_length > 0) {
+                        save_as_length--;
+                        save_as_name[save_as_length] = '\0';
+                    }
+                } else if (scancode != 0x1C) {
+                    char c = scancode_to_char(scancode, shift);
+
+                    if (c >= 32 && c <= 126 &&
+                        save_as_length < 63) {
+                        save_as_name[save_as_length] = c;
+                        save_as_length++;
+                        save_as_name[save_as_length] = '\0';
+                    }
+                }
+            }
+            else if (open_dialog && !(scancode & 0x80)) {
+                if (scancode == 0x0E) {
+                    if (open_length > 0) {
+                        open_length--;
+                        open_name[open_length] = '\0';
+                    }
+                } else if (scancode != 0x1C) {
+                    char c = scancode_to_char(scancode, shift);
+                    if (c >= 32 && c <= 126 && open_length < 63) {
+                        open_name[open_length] = c;
+                        open_length++;
+                        open_name[open_length] = '\0';
+                    }
+                }
+            }
+            else if (!(scancode & 0x80) && active >= 0 && windows[active].used && windows[active].type == 1) {
+                cursor_visible = 1;
+                cursor_blink_counter = 0;
+                GuiDocument* doc = &documents[active];
+                if (scancode == 0x0E) {
+                    if (doc->cursor > 0) {
+                        doc->cursor--;
+                        doc->length--;
+                        for (int j = doc->cursor; j < doc->length; j++) 
+                            doc->text[j] = doc->text[j + 1];
+                        doc->text[doc->length] = '\0';
+                        doc->modified = 1;
+                }
+                } else if (scancode == 0x1C) {
+                    if (doc->length < GUI_TEXT_CAPACITY - 1) {
+                        for (int j = doc->length; j > doc->cursor; j--) 
+                            doc->text[j] = doc->text[j - 1];
+                        doc->text[doc->cursor] = '\n';
+                        doc->cursor++;
+                        doc->length++;
+                        doc->text[doc->length] = '\0';
+                        doc->modified = 1;
+                    }
+                } else {
+                    char c = scancode_to_char(scancode, shift);
+                    if (c >= 32 && c <= 126 && doc->length < GUI_TEXT_CAPACITY - 1) {
+                        for (int j = doc->length; j > doc->cursor; j--) 
+                            doc->text[j] = doc->text[j - 1];
+                        doc->text[doc->cursor] = c;
+                        doc->cursor++;
+                        doc->length++;
+                        doc->text[doc->length] = '\0';
+                        doc->modified = 1;
+                    }   
                 }
             }
         }
+    asm volatile("hlt");
     }
-        asm volatile("hlt");
-    }
-
     display_clear_framebuffer();
     display_flush_framebuffer();
     display_sync_live_screen(video);
