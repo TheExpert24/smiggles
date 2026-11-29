@@ -204,19 +204,18 @@ static void gui_draw_applications_menu(int open) {
 
     display_draw_text(x + 10, y + 13, "Notepad", GUI_BLACK);
 }
-
 static void gui_draw_cursor(int x, int y) {
-    display_draw_rect((uint32_t)x, (uint32_t)y, 12u, 16u, GUI_LIGHT);
-    display_draw_line((uint32_t)x, (uint32_t)y,
-                      (uint32_t)x, (uint32_t)(y + 15), GUI_BLACK);
-    display_draw_line((uint32_t)x, (uint32_t)y,
-                      (uint32_t)(x + 11), (uint32_t)(y + 11), GUI_BLACK);
-    display_draw_line((uint32_t)(x + 11), (uint32_t)(y + 11),
-                      (uint32_t)(x + 7), (uint32_t)(y + 11), GUI_BLACK);
-    display_draw_line((uint32_t)(x + 7), (uint32_t)(y + 11),
-                      (uint32_t)x, (uint32_t)(y + 15), GUI_BLACK);
+    for (int row = 0; row <= 11; row++) 
+        display_draw_rect((uint32_t)x, (uint32_t)(y + row),(uint32_t)(row + 1), 1u, GUI_LIGHT);
+    for (int row = 12; row <= 15; row++) {
+        int width = 8 - ((row - 11) * 7 / 4);
+        display_draw_rect((uint32_t)x, (uint32_t)(y + row),(uint32_t)width, 1u, GUI_LIGHT);
+    }
+    display_draw_line((uint32_t)x, (uint32_t)y,(uint32_t)x, (uint32_t)(y + 15), GUI_BLACK);
+    display_draw_line((uint32_t)x, (uint32_t)y,(uint32_t)(x + 11), (uint32_t)(y + 11), GUI_BLACK);
+    display_draw_line((uint32_t)(x + 11), (uint32_t)(y + 11),(uint32_t)(x + 7), (uint32_t)(y + 11), GUI_BLACK);
+    display_draw_line((uint32_t)(x + 7), (uint32_t)(y + 11),(uint32_t)x, (uint32_t)(y + 15), GUI_BLACK);
 }
-
 static void gui_draw_window(int wx, int wy, int w, int h,
                             uint32_t screen_width, uint32_t screen_height) {
     if (wx + w + 3 < (int)screen_width && wy + h + 3 < (int)screen_height) {
