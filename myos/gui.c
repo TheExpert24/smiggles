@@ -11,6 +11,7 @@
 #define GUI_TOPBAR_HEIGHT 48
 #define GUI_MAX_WINDOWS 8
 #define GUI_TEXT_CAPACITY 2048
+#define GUI_WALLPAPER_CAPACITY 12288
 typedef struct {
     int used;
     int type;
@@ -35,6 +36,29 @@ typedef struct {
 } GuiDocument;
 
 static GuiDocument documents[GUI_MAX_WINDOWS];
+static char gui_wallpaper[GUI_WALLPAPER_CAPACITY];
+static int gui_wallpaper_length = 0;
+
+extern int fs_runtime_ensure_newfs(void);
+
+static void gui_load_wallpaper(void) {
+    gui_wallpaper_length = 0;
+
+    if (!fs_runtime_ensure_newfs()) return;
+
+    int fd = vfs_open("/nixon.txt", FS_O_READ);
+    if (fd < 0) return;
+
+    int count = vfs_read(fd, gui_wallpaper,
+                         GUI_WALLPAPER_CAPACITY - 1);
+
+    vfs_close(fd);
+
+    if (count <= 0) return;
+
+    gui_wallpaper[count] = '\0';
+    gui_wallpaper_length = count;
+}
 static int gui_save_document(int index) {
     GuiDocument* doc = &documents[index];
     if (doc->filename[0] == '\0') return 0;
@@ -522,6 +546,7 @@ void gui_run_test_window(void) {
     if (screen_width == 0u || screen_height == 0u || bpp == 0u) {
         return;
     }
+    gui_load_wallpaper();
 
     GuiWindow windows[GUI_MAX_WINDOWS];
     for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
@@ -579,6 +604,8 @@ void gui_run_test_window(void) {
         unsigned char scancode;
 
         display_draw_rect(0u, 0u, screen_width, screen_height, GUI_DESKTOP);
+        if (gui_wallpaper_length > 0)
+            display_draw_ascii_wallpaper(gui_wallpaper,(uint32_t)gui_wallpaper_length,0xFFFFFF);
         gui_draw_topbar(screen_width);
         for (int z = 1; z < next_z; z++) {
             for (int i = 0; i < GUI_MAX_WINDOWS; i++) {

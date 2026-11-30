@@ -148,8 +148,10 @@ def main(argv):
     img_path = Path(argv[1])
     if not img_path.exists(): return 1
     wav_paths = sorted(Path(".").glob("*.wav")) + sorted(Path("tools").glob("*.wav"))
-    if not wav_paths:
-        print("No .wav files found to seed.")
+    seed_paths = wav_paths + [Path("../nixon.txt")]
+    seed_paths = [p for p in seed_paths if p.is_file()]
+    if not seed_paths:
+        print("No files found to seed.")
         return 0
     with img_path.open("r+b") as f:
         sb = read_sector(f, FS_SUPERBLOCK_SECTOR)
@@ -170,10 +172,10 @@ def main(argv):
             _, _, name_len, _, name_bytes = struct.unpack(DIRECTORY_ENTRY_FMT, chunk)
             name = name_bytes[:name_len].decode("utf-8", errors="ignore")
             if name: existing_names.add(name)
-        for wav_path in wav_paths:
-            filename = wav_path.name
+        for seed_path in seed_paths:
+            filename = seed_path.name
             if filename in existing_names: continue
-            wav_bytes = wav_path.read_bytes()
+            wav_bytes = seed_path.read_bytes()
             new_inode_num = allocate_inode(inode_bitmap, counters)
             new_inode = bytearray(256)
             struct.pack_into("<H", new_inode, 0, INODE_MODE_FILE | INODE_PERM_OWNER_R | INODE_PERM_OWNER_W | INODE_PERM_GROUP_R | INODE_PERM_OTHERS_R)
@@ -184,7 +186,7 @@ def main(argv):
             entry = struct.pack(DIRECTORY_ENTRY_FMT, new_inode_num, DIRENT_SIZE, len(filename), DIRENT_TYPE_FILE, filename.encode().ljust(252, b"\x00"))
             root_dir += entry
             existing_names.add(filename)
-            print(f" seeded music {filename}")
+            print(f" seeded files {filename}")
         struct.pack_into("<I", root_inode, 4, len(root_dir))
         needed_blocks = (len(root_dir) + BLOCK_SIZE - 1) // BLOCK_SIZE
         for i in range(needed_blocks):

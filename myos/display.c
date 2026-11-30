@@ -165,7 +165,70 @@ void display_draw_text(uint32_t x, uint32_t y, const char* text, uint32_t rgb) {
         px += FONT_WIDTH + 1u;
     }
 }
+void display_draw_ascii_wallpaper(const char* art,
+                                  uint32_t length,
+                                  uint32_t rgb) {
+    if (!art || length == 0) return;
 
+    uint32_t columns = 0;
+    uint32_t max_columns = 0;
+    uint32_t rows = 1;
+
+    for (uint32_t i = 0; i < length; i++) {
+        if (art[i] == '\n') {
+            if (columns > max_columns) max_columns = columns;
+            columns = 0;
+            rows++;
+        } else if (art[i] != '\r') {
+            columns++;
+        }
+    }
+
+    if (columns > max_columns) max_columns = columns;
+
+    uint32_t art_width = max_columns * 5u;
+    uint32_t art_height = rows * 8u;
+
+    if (art_width > framebuffer_width ||
+        art_height > framebuffer_height) return;
+
+    uint32_t start_x = (framebuffer_width - art_width) / 2u;
+    uint32_t start_y = (framebuffer_height - art_height) / 2u;
+
+    uint32_t column = 0;
+    uint32_t row = 0;
+
+    for (uint32_t i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)art[i];
+
+        if (c == '\n') {
+            column = 0;
+            row++;
+            continue;
+        }
+
+        if (c == '\r') continue;
+
+        for (uint32_t gy = 0; gy < 8; gy++) {
+            uint8_t bits = font8x16[c][gy * 2u] |
+                           font8x16[c][gy * 2u + 1u];
+
+            for (uint32_t gx = 0; gx < 4; gx++) {
+                uint8_t mask = (uint8_t)(0xC0u >> (gx * 2u));
+
+                if (bits & mask) {
+                    display_draw_pixel(
+                        start_x + column * 5u + gx,
+                        start_y + row * 8u + gy,
+                        rgb
+                    );
+                }
+            }
+        }
+
+        column++;
+    }
+}
 static void framebuffer_draw_char(uint32_t col, uint32_t row,
                                   char ch, unsigned char color) {
     uint32_t fg = framebuffer_color(color);

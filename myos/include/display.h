@@ -36,5 +36,6 @@ void display_draw_line(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint3
 void display_present_framebuffer(void);
 void display_clear_framebuffer(void);
 void display_draw_text(uint32_t x, uint32_t y, const char* text, uint32_t rgb);
+void display_draw_ascii_wallpaper(const char* art,uint32_t length,uint32_t rgb);
 
 #endif
