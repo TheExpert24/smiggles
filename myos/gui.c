@@ -98,6 +98,61 @@ static int gui_load_document(int index, const char* filename) {
 
     return 1;
 }
+static int gui_open_document_window(
+    GuiWindow* windows,
+    int* active,
+    int* next_z,
+    int screen_width,
+    int screen_height,
+    const char* filename
+) {
+    int slot = -1;
+
+    for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+        if (windows[i].used &&
+            windows[i].type == 1 &&
+            documents[i].filename[0] == '\0' &&
+            documents[i].length == 0 &&
+            !documents[i].modified) {
+            slot = i;
+            break;
+        }
+    }
+
+    if (slot < 0) {
+        for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+            if (!windows[i].used) {
+                slot = i;
+                break;
+            }
+        }
+    }
+
+    if (slot < 0) return 0;
+
+    if (!windows[slot].used) {
+        windows[slot].used = 1;
+        windows[slot].type = 1;
+        windows[slot].x = 100 + slot * 18;
+        windows[slot].y = 80 + slot * 18;
+        windows[slot].w = 320;
+        windows[slot].h = 200;
+        windows[slot].maximized = 0;
+    }
+
+    if (!gui_load_document(slot, filename)) {
+        if (documents[slot].filename[0] == '\0' &&
+            documents[slot].length == 0) {
+            windows[slot].used = 0;
+        }
+        return 0;
+    }
+
+    windows[slot].z = (*next_z)++;
+    *active = slot;
+
+    return 1;
+}
 static int gui_save_as_document(int index, const char* filename) {
     GuiDocument* doc = &documents[index];
 
@@ -333,12 +388,6 @@ static void gui_draw_notepad(int wx, int wy, int w, int h,
     display_draw_text((uint32_t)(wx + 16),
                   (uint32_t)(wy + 26),
                   "File", GUI_BLACK);
-    display_draw_text((uint32_t)(wx + 56),
-                  (uint32_t)(wy + 26),
-                  "Edit", GUI_BLACK);
-    display_draw_text((uint32_t)(wx + 96),
-                  (uint32_t)(wy + 26),
-                  "Help", GUI_BLACK);
     display_draw_rect((uint32_t)(wx + 9),
                   (uint32_t)(wy + 43),
                   (uint32_t)(w - 18),
@@ -603,9 +652,9 @@ void gui_run_test_window(void) {
         MouseState mouse;
         unsigned char scancode;
 
-        display_draw_rect(0u, 0u, screen_width, screen_height, GUI_DESKTOP);
+        display_draw_rect(0u, 0u, screen_width, screen_height, 0x000000);
         if (gui_wallpaper_length > 0)
-            display_draw_ascii_wallpaper(gui_wallpaper,(uint32_t)gui_wallpaper_length,0xFFFFFF);
+            display_draw_ascii_wallpaper(gui_wallpaper,(uint32_t)gui_wallpaper_length,0x00FF00);
         gui_draw_topbar(screen_width);
         for (int z = 1; z < next_z; z++) {
             for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
@@ -657,11 +706,8 @@ void gui_run_test_window(void) {
                     int dialog_y = (int)screen_height / 2 - 65;
 
                     if (gui_rect_contains(mouse_x, mouse_y,dialog_x + 155, dialog_y + 94,40, 24)) {
-                        if (active >= 0 && windows[active].used &&
-                            windows[active].type == 1) {
-                            if (gui_load_document(active, open_name))
-                                open_dialog = 0;
-                        }
+                        if (gui_open_document_window(windows,&active,&next_z,screen_width,screen_height,open_name))
+                            open_dialog = 0;
                     } else if (gui_rect_contains(mouse_x, mouse_y,dialog_x + 200, dialog_y + 94,48, 24)) {
                         open_dialog = 0;
                     }
