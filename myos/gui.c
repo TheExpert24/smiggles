@@ -12,6 +12,8 @@
 #define GUI_MAX_WINDOWS 8
 #define GUI_TEXT_CAPACITY 2048
 #define GUI_WALLPAPER_CAPACITY 12288
+#define GUI_TERMINAL_INPUT_CAPACITY 2048
+#define GUI_TERMINAL_OUTPUT_CAPACITY 8192
 typedef struct {
     int used;
     int type;
@@ -27,6 +29,7 @@ typedef struct {
     int z;
     char title[24];
 } GuiWindow;
+
 typedef struct {
     char text[GUI_TEXT_CAPACITY];
     char filename[64];
@@ -34,8 +37,15 @@ typedef struct {
     int cursor;
     int modified;
 } GuiDocument;
+typedef struct {
+    char input[GUI_TERMINAL_INPUT_CAPACITY];
+    int input_length;
+    char output[GUI_TERMINAL_OUTPUT_CAPACITY];
+    int output_length;
+} GuiTerminal;
 
 static GuiDocument documents[GUI_MAX_WINDOWS];
+static GuiTerminal terminals[GUI_MAX_WINDOWS];
 static char gui_wallpaper[GUI_WALLPAPER_CAPACITY];
 static int gui_wallpaper_length = 0;
 
@@ -58,6 +68,90 @@ static void gui_load_wallpaper(void) {
 
     gui_wallpaper[count] = '\0';
     gui_wallpaper_length = count;
+}
+static void gui_terminal_append(GuiTerminal* terminal, const char* text) {
+    if (!text) return;
+
+    while (*text) {
+        if (terminal->output_length >= GUI_TERMINAL_OUTPUT_CAPACITY - 2) {
+            int remove = 0;
+
+            while (remove < terminal->output_length &&
+                   terminal->output[remove] != '\n')
+                remove++;
+
+            if (remove < terminal->output_length) remove++;
+
+            for (int i = remove; i < terminal->output_length; i++)
+                terminal->output[i - remove] = terminal->output[i];
+
+            terminal->output_length -= remove;
+        }
+
+        terminal->output[terminal->output_length++] = *text++;
+    }
+
+    terminal->output[terminal->output_length] = '\0';
+}
+
+static void gui_terminal_execute(GuiTerminal* terminal) {
+    char command[GUI_TERMINAL_INPUT_CAPACITY];
+    char captured[GUI_TERMINAL_OUTPUT_CAPACITY];
+
+    int length = terminal->input_length;
+
+    for (int i = 0; i < length; i++)
+        command[i] = terminal->input[i];
+
+    command[length] = '\0';
+
+    terminal->input_length = 0;
+    terminal->input[0] = '\0';
+
+    gui_terminal_append(terminal, "smiggles@os:~$ ");
+    gui_terminal_append(terminal, command);
+    gui_terminal_append(terminal, "\n");
+
+    if (command[0] == '\0') return;
+
+    if (mini_strcmp(command, "clear") == 0 ||
+        mini_strcmp(command, "cls") == 0) {
+        terminal->output_length = 0;
+        terminal->output[0] = '\0';
+        return;
+    }
+
+    if (mini_strcmp(command, "gui") == 0 ||
+        mini_strcmp(command, "edit") == 0 ||
+        (command[0] == 'e' && command[1] == 'd' &&
+         command[2] == 'i' && command[3] == 't' &&
+         command[4] == ' ')) {
+        gui_terminal_append(terminal,
+            "This interactive command is not supported here yet.\n");
+        return;
+    }
+
+    char video[80 * 25 * 2];
+    int cursor = 0;
+
+    for (int i = 0; i < 80 * 25; i++) {
+        video[i * 2] = ' ';
+        video[i * 2 + 1] = 0x07;
+    }
+
+    display_begin_terminal_output(captured, sizeof(captured));
+    dispatch_command(command, video, &cursor);
+    display_end_terminal_output();
+
+    int captured_length = 0;
+    while (captured[captured_length])
+        captured_length++;
+    gui_terminal_append(terminal, captured);
+
+    if (captured_length > 0 &&
+        captured[captured_length - 1] != '\n') {
+        gui_terminal_append(terminal, "\n");
+    }
 }
 static int gui_save_document(int index) {
     GuiDocument* doc = &documents[index];
@@ -276,12 +370,13 @@ static void gui_draw_applications_menu(int open) {
     int x = 220;
     int y = GUI_TOPBAR_HEIGHT;
     int w = 176;
-    int h = 44;
+    int h = 64;
 
     display_draw_rect(x, y, w, h, GUI_GRAY);
     gui_draw_beveled_rect(x, y, w, h, GUI_LIGHT, GUI_BLACK);
 
-    display_draw_text(x + 10, y + 13, "Notepad", GUI_BLACK);
+    display_draw_text(x + 10, y + 9, "Notepad", GUI_BLACK);
+    display_draw_text(x + 10, y + 33, "Terminal", GUI_BLACK);
 }
 static void gui_draw_cursor(int x, int y) {
     for (int row = 0; row <= 11; row++) 
@@ -459,8 +554,100 @@ static void gui_draw_notepad(int wx, int wy, int w, int h,
         }
     }
 }
-static void gui_get_cursor_position(const GuiDocument* doc, int max_columns,
-                                   int* target_row, int* target_column) {
+static void gui_draw_terminal(int wx, int wy, int w, int h,uint32_t screen_width,uint32_t screen_height,GuiTerminal* terminal,int focused) {
+    gui_draw_window(wx, wy, w, h, screen_width, screen_height);
+
+    display_draw_rect(wx + 6, wy + 3, w - 50, 18, GUI_BLUE);
+    display_draw_text(wx + 10, wy + 5, "Terminal", GUI_LIGHT);
+
+    int area_x = wx + 9;
+    int area_y = wy + 24;
+    int area_w = w - 18;
+    int area_h = h - 33;
+
+    display_draw_rect(area_x, area_y, area_w, area_h, GUI_BLACK);
+
+    int max_columns = (area_w - 12) / 9;
+    int max_rows = (area_h - 12) / 16;
+
+    if (max_columns <= 0 || max_rows <= 0) return;
+
+    int output_rows = max_rows - 1;
+    int total_lines = terminal->output_length > 0 ? 1 : 0;
+    int column = 0;
+
+    for (int i = 0; i < terminal->output_length; i++) {
+        if (terminal->output[i] == '\n' || ++column >= max_columns) {
+            total_lines++;
+            column = 0;
+        }
+    }
+
+    int skip_lines = total_lines > output_rows
+        ? total_lines - output_rows : 0;
+
+    int row = 0;
+    column = 0;
+    char line[160];
+    int line_length = 0;
+    int current_line = 0;
+
+    for (int i = 0; i < terminal->output_length; i++) {
+        char c = i < terminal->output_length
+            ? terminal->output[i] : '\n';
+
+        if (c == '\n' || column >= max_columns) {
+            line[line_length] = '\0';
+
+            if (current_line >= skip_lines && row < output_rows) {
+                int is_prompt = 1;
+                const char* prefix = "smiggles@os:~$ ";
+                for (int p = 0; prefix[p]; p++) {
+                    if (p >= line_length || line[p] != prefix[p]) {
+                        is_prompt = 0;
+                        break;
+                    }
+                }
+                display_draw_text(area_x + 6,area_y + 6 + row * 16,line,is_prompt ? GUI_LIGHT : 0x00FF00);
+                row++;
+            }
+
+            line_length = 0;
+            column = 0;
+            current_line++;
+
+            if (c == '\n') continue;
+        }
+
+        if (c != '\n' && line_length < 159) {
+            line[line_length++] = c;
+            column++;
+        }
+    }
+
+    char prompt[GUI_TERMINAL_INPUT_CAPACITY + 32];
+    int prompt_length = 0;
+    const char* prefix = "smiggles@os:~$ ";
+
+    while (prefix[prompt_length]) {
+        prompt[prompt_length] = prefix[prompt_length];
+        prompt_length++;
+    }
+
+    for (int i = 0; i < terminal->input_length; i++)
+        prompt[prompt_length++] = terminal->input[i];
+
+    prompt[prompt_length] = '\0';
+
+    display_draw_text(area_x + 6,area_y + 6 + row * 16,prompt, GUI_LIGHT);
+
+    if (focused) {
+        int cursor_x = area_x + 6 + (15 + terminal->input_length) * 9;
+        int cursor_y = area_y + 6 + row * 16;
+        display_draw_rect(cursor_x, cursor_y + 2, 2, 13, GUI_LIGHT);
+    }
+}
+static void gui_get_cursor_position(const GuiDocument* doc, int max_columns,int* target_row, int* target_column) {
     int row = 0;
     int column = 0;
 
@@ -659,17 +846,14 @@ void gui_run_test_window(void) {
         for (int z = 1; z < next_z; z++) {
             for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
                 if (windows[i].used && windows[i].z == z) {
-                    if (windows[i].type == 0) {
-                        gui_draw_window(windows[i].x, windows[i].y,
-                            windows[i].w, windows[i].h,
-                            screen_width, screen_height);
-                    } else {
-                        gui_draw_notepad(windows[i].x, windows[i].y,
-                            windows[i].w, windows[i].h,
-                            screen_width, screen_height,
-                            &documents[i], i==active&&cursor_visible);
-                        if (i == active && file_menu_open) 
+                    if (windows[i].type == 0)
+                        gui_draw_window(windows[i].x, windows[i].y,windows[i].w, windows[i].h,screen_width, screen_height);
+                    else if (windows[i].type == 1) {
+                        gui_draw_notepad(windows[i].x, windows[i].y,windows[i].w, windows[i].h,screen_width, screen_height,&documents[i], i == active && cursor_visible);
+                        if (i == active && file_menu_open)
                             gui_draw_file_menu(windows[i].x, windows[i].y);
+                    } else if (windows[i].type == 2) {
+                        gui_draw_terminal(windows[i].x, windows[i].y,windows[i].w, windows[i].h,screen_width, screen_height, &terminals[i], i == active && cursor_visible);
                     }
                 }
             }
@@ -719,30 +903,39 @@ void gui_run_test_window(void) {
                 } else if (gui_rect_contains(mouse_x, mouse_y, 224, 10, 126, 28)) {
                     applications_menu_open = !applications_menu_open;
                     start_menu_open = 0;
-                } else if (applications_menu_open && gui_rect_contains(mouse_x, mouse_y, 220, GUI_TOPBAR_HEIGHT, 176, 44)) {
+                } else if (applications_menu_open &&gui_rect_contains(mouse_x, mouse_y, 220, GUI_TOPBAR_HEIGHT, 176, 64)) {
+                    int app_type = mouse_y < GUI_TOPBAR_HEIGHT + 32 ? 1 : 2;
                     for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
                         if (!windows[i].used) {
                             windows[i].used = 1;
-                            windows[i].type = 1;
+                            windows[i].type = app_type;
                             windows[i].x = 100 + i * 18;
                             windows[i].y = 80 + i * 18;
-                            windows[i].w = 320;
-                            windows[i].h = 200;
+                            windows[i].w = 480;
+                            windows[i].h = 320;
                             windows[i].maximized = 0;
                             windows[i].z = next_z++;
-                            documents[i].length = 0;
-                            documents[i].cursor = 0;
-                            documents[i].text[0] = '\0';
+                            if (app_type == 1) {
+                                documents[i].length = 0;
+                                documents[i].cursor = 0;
+                                documents[i].text[0] = '\0';
+                                documents[i].modified = 0;
+                                documents[i].filename[0] = '\0';
+                            } else {
+                                terminals[i].input_length = 0;
+                                terminals[i].input[0] = '\0';
+                                terminals[i].output_length = 0;
+                                terminals[i].output[0] = '\0';
+                            }
                             active = i;
                             cursor_visible = 1;
                             cursor_blink_counter = 0;
-                            documents[i].modified = 0;
-                            documents[i].filename[0] = '\0';
                             break;
                         }
                     }
-                applications_menu_open = 0;
-                } else if (applications_menu_open) {
+                    applications_menu_open = 0;
+                }
+                else if (applications_menu_open) {
                     applications_menu_open = 0;
                 } else if (start_menu_open) {
                     if (gui_rect_contains(mouse_x, mouse_y, 8,GUI_TOPBAR_HEIGHT, 176, 72)) {
@@ -997,6 +1190,27 @@ void gui_run_test_window(void) {
                         open_name[open_length] = c;
                         open_length++;
                         open_name[open_length] = '\0';
+                    }
+                }
+            }
+            else if (!(scancode & 0x80) && active >= 0 && windows[active].used && windows[active].type == 2) {
+                GuiTerminal* terminal = &terminals[active];
+                cursor_visible = 1;
+                cursor_blink_counter = 0;
+                if (scancode == 0x0E) {
+                    if (terminal->input_length > 0) {
+                        terminal->input_length--;
+                        terminal->input[terminal->input_length] = '\0';
+                    }
+                } else if (scancode == 0x1C) {
+                    gui_terminal_execute(terminal);
+                } else {
+                    char c = scancode_to_char(scancode, shift);
+                    if (c >= 32 && c <= 126 &&
+                        terminal->input_length < GUI_TERMINAL_INPUT_CAPACITY - 1) {
+                        terminal->input[terminal->input_length] = c;
+                        terminal->input_length++;
+                        terminal->input[terminal->input_length] = '\0';
                     }
                 }
             }

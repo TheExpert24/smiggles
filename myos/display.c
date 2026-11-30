@@ -345,6 +345,9 @@ static char* capture_buffer = 0;
 static int capture_max_len = 0;
 static int capture_len = 0;
 static int capture_suppress_screen = 0;
+static char* terminal_output_buffer = 0;
+static int terminal_output_max_len = 0;
+static int terminal_output_len = 0;
 
 static int mouse_col = 40;
 static int mouse_row = 12;
@@ -381,6 +384,38 @@ static void capture_append_text(const char* str, int len, int prepend_newline) {
         capture_append_char(str[i]);
         i++;
     }
+}
+void display_begin_terminal_output(char* buffer, int max_len) {
+    terminal_output_buffer = buffer;
+    terminal_output_max_len = max_len;
+    terminal_output_len = 0;
+
+    if (buffer && max_len > 0)
+        buffer[0] = '\0';
+}
+
+void display_end_terminal_output(void) {
+    terminal_output_buffer = 0;
+    terminal_output_max_len = 0;
+    terminal_output_len = 0;
+}
+
+static void terminal_output_append(const char* str, int len) {
+    if (!terminal_output_buffer || !str || terminal_output_max_len <= 0)
+        return;
+
+    for (int i = 0; i < len && terminal_output_len < terminal_output_max_len - 1; i++) {
+        char c = str[i];
+
+        if (c == '\\' && i + 1 < len && str[i + 1] == 'n') {
+            terminal_output_buffer[terminal_output_len++] = '\n';
+            i++;
+        } else {
+            terminal_output_buffer[terminal_output_len++] = c;
+        }
+    }
+
+    terminal_output_buffer[terminal_output_len] = '\0';
 }
 
 static void copy_bytes(char* dst, const char* src, int count) {
@@ -673,10 +708,16 @@ void print_string(const char* str, int len, char* video, int* cursor, unsigned c
         while (str[computed_len]) computed_len++;
     }
 
-    if (capture_buffer) {
-        capture_append_text(str, computed_len, 1);
-        if (capture_suppress_screen) return;
-    }
+        if (capture_buffer) {
+            capture_append_text(str, computed_len, 1);
+            if (capture_suppress_screen) return;
+        } else if (terminal_output_buffer) {
+            if (terminal_output_len > 0)
+                terminal_output_append("\n", 1);
+
+            terminal_output_append(str, computed_len);
+            return;
+        }
 
     *cursor = ((*cursor / 80) + 1) * 80; //this is what goes to the new line
     while (*cursor >= 80*25) {
@@ -730,10 +771,13 @@ void print_string_sameline(const char* str, int len, char* video, int* cursor, u
         while (str[computed_len]) computed_len++;
     }
 
-    if (capture_buffer) {
-        capture_append_text(str, computed_len, 0);
-        if (capture_suppress_screen) return;
-    }
+        if (capture_buffer) {
+            capture_append_text(str, computed_len, 0);
+            if (capture_suppress_screen) return;
+        } else if (terminal_output_buffer) {
+            terminal_output_append(str, computed_len);
+            return;
+        }
 
     // If len < 0, auto-calculate string length
     len = computed_len;
