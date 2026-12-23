@@ -155,6 +155,14 @@ static void gui_terminal_execute(GuiTerminal* terminal) {
 
     display_begin_terminal_output(captured, sizeof(captured));
     dispatch_command(command, video, &cursor);
+    // invalidate file browser cache so that it'll update correctly
+    if (mini_strcmp(command, "mkdir") == 0 ||
+        (command[0] == 'm' && command[1] == 'k' &&
+        command[2] == 'd' && command[3] == 'i' &&
+        command[4] == 'r' && command[5] == ' ')) {
+        gui_browser_cached_path[0] = '\0';
+    }
+
     display_end_terminal_output();
 
     int captured_length = 0;
@@ -705,12 +713,6 @@ static void gui_draw_window(int wx, int wy, int w, int h,
     display_draw_rect((uint32_t)(wx + 16), (uint32_t)(wy + 52),
                       (uint32_t)(w - 32), 2u, GUI_DARK);
 
-    gui_draw_button(wx + 16, wy + h - 34, 96, 20);
-    gui_draw_button(wx + 116, wy + h - 34, 96, 20);
-    display_draw_text((uint32_t)(wx + 38), (uint32_t)(wy + h - 30),
-                      "OK", GUI_BLACK);
-    display_draw_text((uint32_t)(wx + 128), (uint32_t)(wy + h - 30),
-                      "Cancel", GUI_BLACK);
 }
 static void gui_draw_notepad(int wx, int wy, int w, int h,
                              uint32_t screen_width,
@@ -1419,16 +1421,6 @@ void gui_run_test_window(void) {
     }
     int active = 0;
     int next_z = 1;
-    windows[0].used = 1;
-    windows[0].type = 0;
-    windows[0].x = (int)screen_width / 4;
-    windows[0].y = (int)screen_height / 4;
-    windows[0].w = 320;
-    windows[0].h = 200;
-    if (windows[0].w > (int)screen_width) windows[0].w = (int)screen_width;
-    if (windows[0].h > (int)screen_height) windows[0].h = (int)screen_height;
-    windows[0].maximized = 0;
-    windows[0].z = next_z++;
     int dragging = 0;
     int resizing = 0;
     int drag_dx = 0;
