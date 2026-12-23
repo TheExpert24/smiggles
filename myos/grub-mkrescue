@@ -28,11 +28,19 @@ if [ -z "$out_iso" ] || [ -z "$iso_dir" ]; then
   exit 2
 fi
 
-grub_mkimage="${GRUB_MKIMAGE:-/c/tools/grub-2.06-for-windows/grub-mkimage.exe}"
+grub_mkimage="${GRUB_MKIMAGE:-}"
+if [ -z "$grub_mkimage" ]; then
+  for candidate in grub-mkimage x86_64-elf-grub-mkimage i686-elf-grub-mkimage grub2-mkimage; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      grub_mkimage="$(command -v "$candidate")"
+      break
+    fi
+  done
+fi
 
-if [ ! -x "$grub_mkimage" ]; then
-  echo "grub-mkimage not found at: $grub_mkimage" >&2
-  echo "Set GRUB_MKIMAGE to the full path if needed." >&2
+if [ -z "$grub_mkimage" ] || [ ! -x "$grub_mkimage" ]; then
+  echo "grub-mkimage not found on PATH." >&2
+  echo "Install GRUB for Windows or set GRUB_MKIMAGE to the full path of grub-mkimage.exe." >&2
   exit 1
 fi
 

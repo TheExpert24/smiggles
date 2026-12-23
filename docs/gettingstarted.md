@@ -5,11 +5,12 @@ Smiggles is a small x86 OS that boots in QEMU. As of 4/7/26 it features a persis
 
 ## How to run Smiggles
 
-You'll need 4 tools:
+You'll need 5 tools:
 1) i686 ELF cross compiler
 2) NASM (builds bootloader and assembly files)
 3) QEMU (emulator used to run Smiggles)
 4) GNU Make (runs build steps from the makefile)
+5) GRUB/EFI image tools
 
 ### Windows steps
 Install i686:
@@ -20,20 +21,31 @@ Install i686:
 
 Install NASM:
 1) Download NASM from [nasm.us](https://www.nasm.us) and install to the default location
-2) Test by opening a terminal and running ```nasm -version```
+2) Add C:\Program Files\NASM to your PATH environment variable
+3) Test by opening a terminal and running ```nasm -version```
 
 Install QEMU
 1) Install the latest Windows 64-bit installer from [QEMU](https://www.qemu.org/download/#windows), using default settings
-2) Test by opening a terminal and running ```qemu-system-i386 --version```
+2) Add C:\Program Files\qemu to your PATH environment variable
+3) Test by opening a terminal and running ```qemu-system-i386 --version```
 
 Install GNU Make
 1) Download the "Complete package" from [GNUWin32](https://gnuwin32.sourceforge.net/packages/make.htm)
-2) Test by opening a terminal and running ```make --version```
+2) Add C:\Program Files (x86)\GnuWin32\bin to your PATH environment variable
+3) Test by opening a terminal and running ```make --version```
+
+The root Makefile quotes its recursive GNU Make calls, so the parentheses in
+the default GNUWin32 install path are handled correctly.
 
 Install the EFI image tools. In an MSYS2 terminal, run:
 ```bash
-pacman -S --needed mingw-w64-x86_64-mtools
+pacman -S --needed xorriso mingw-w64-x86_64-mtools
 ```
+
+Install GRUB for Windows:
+1) Download [`grub-2.12-for-windows.zip`](https://ftp.gnu.org/gnu/grub/grub-2.12-for-windows.zip) from GNU
+2) Extract it so `grub-mkimage.exe`, `i386-pc/cdboot.img`, `i386-pc/`, and `x86_64-efi/` are available
+3) Add the folder containing `grub-mkimage.exe` to your PATH
 
 The build uses these tools to create a dual BIOS/UEFI boot image. Run the
 Makefile from Bash (for example, an MSYS2 or Git Bash terminal), because it

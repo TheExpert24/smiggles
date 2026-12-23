@@ -15,12 +15,12 @@ endif
 
 .PHONY: all run clean
 all:
-	$(MAKE) -C $(SUBDIR) all
+	"$(MAKE)" -C $(SUBDIR) all
 usb-image:
-	$(MAKE) -C $(SUBDIR) usb-image
+	"$(MAKE)" -C $(SUBDIR) usb-image
 run:
-	$(MAKE) -C $(SUBDIR) all
-	$(MAKE) -C $(SUBDIR) seed_bgf
+	"$(MAKE)" -C $(SUBDIR) all
+	"$(MAKE)" -C $(SUBDIR) seed_bgf
 	@cd tools && python3 seed_music.py ../$(SUBDIR)/hdd.img
 	@$(QEMU_RUN) \
 		$(QEMU_DISPLAY) \
@@ -34,5 +34,5 @@ run:
 		-device sb16,audiodev=snd0 \
 		-machine pcspk-audiodev=snd0
 clean:
-	$(MAKE) -C $(SUBDIR) clean
+	"$(MAKE)" -C $(SUBDIR) clean
 	

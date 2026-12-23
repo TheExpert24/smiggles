@@ -23,8 +23,7 @@ GRUB_MKIMAGE ?= $(shell \
 	command -v grub-mkimage 2>/dev/null || \
 	command -v x86_64-elf-grub-mkimage 2>/dev/null || \
 	command -v i686-elf-grub-mkimage 2>/dev/null || \
-	command -v grub2-mkimage 2>/dev/null || \
-	echo /c/tools/grub-2.06-for-windows/grub-mkimage.exe)
+	command -v grub2-mkimage 2>/dev/null)
 
 define check_tool
 	@test -n "$(1)" || { echo "ERROR: $(2) not found. Install it or set $(3)= on the make command line."; exit 1; }
