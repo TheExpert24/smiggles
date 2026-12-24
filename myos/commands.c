@@ -3065,7 +3065,7 @@ static void handle_pathtest_command(char* video, int* cursor) {
     (void)vfs_unlink(canonical_path);
 
     total++;
-    fd = vfs_open("/./tmp/../pathtest_file", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    fd = vfs_open("/./Pictures/../pathtest_file", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
     if (fd >= 0) {
         passed++;
         print_string("pathtest: open normalized path for write PASS", -1, video, cursor, COLOR_LIGHT_GREEN);
@@ -3163,6 +3163,27 @@ static void handle_pathtest_command(char* video, int* cursor) {
         print_string("pathtest: unlink test file PASS", -1, video, cursor, COLOR_LIGHT_GREEN);
     } else {
         print_string("pathtest: unlink test file FAIL", -1, video, cursor, COLOR_LIGHT_RED);
+    }
+
+    total++;
+    {
+        const char* nested_path = "/Documents/pathtest_nested_file";
+        int nested_fd;
+        int nested_ok = 0;
+        (void)vfs_unlink(nested_path);
+        nested_fd = vfs_open(nested_path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+        if (nested_fd >= 0) {
+            nested_ok = vfs_write(nested_fd, payload, str_len(payload)) ==
+                        str_len(payload);
+            vfs_close(nested_fd);
+        }
+        if (nested_ok && vfs_unlink(nested_path) == 0) {
+            passed++;
+            print_string("pathtest: nested directory write PASS", -1, video, cursor, COLOR_LIGHT_GREEN);
+        } else {
+            (void)vfs_unlink(nested_path);
+            print_string("pathtest: nested directory write FAIL", -1, video, cursor, COLOR_LIGHT_RED);
+        }
     }
 
     total++;

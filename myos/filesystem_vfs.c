@@ -274,7 +274,6 @@ static const char* proc_mounts_content(void) {
     str_concat(buffer, "/\n");
     str_concat(buffer, "/proc\n");
     str_concat(buffer, "/dev\n");
-    str_concat(buffer, "/tmp\n");
     return buffer;
 }
 
@@ -537,77 +536,6 @@ static VFS_Operations vfs_dev_ops = {
 };
 
 // ============================================================================
-// /tmp (Temporary) Filesystem Backend
-// ============================================================================
-
-// Can use a simpler RAM-based filesystem for /tmp
-static int vfs_tmp_make_abs_path(const char* rel_path, char* out_path, int out_max) {
-    if (!rel_path || !out_path || out_max <= 5) return 0;
-
-    if (my_strcmp(rel_path, "/") == 0) return 0;
-
-    out_path[0] = '/';
-    out_path[1] = 't';
-    out_path[2] = 'm';
-    out_path[3] = 'p';
-    int pos = 4;
-
-    const char* src = rel_path;
-    if (src[0] != '/') {
-        if (pos >= out_max - 1) return 0;
-        out_path[pos++] = '/';
-    }
-
-    while (*src && pos < out_max - 1) {
-        out_path[pos++] = *src++;
-    }
-
-    if (*src != 0) return 0;
-    out_path[pos] = 0;
-    return 1;
-}
-
-static int vfs_tmp_open(const char* path, int flags) {
-    char abs_path[256];
-    if (!vfs_tmp_make_abs_path(path, abs_path, (int)sizeof(abs_path))) return -1;
-    return fs_fd_open(abs_path, flags);
-}
-
-static int vfs_tmp_close(int fd) {
-    return fs_fd_close(fd);
-}
-
-static int vfs_tmp_read(int fd, char* buf, int count) {
-    return fs_fd_read(fd, buf, count);
-}
-
-static int vfs_tmp_write(int fd, const char* buf, int count) {
-    return fs_fd_write(fd, buf, count);
-}
-
-static int vfs_tmp_mkdir(const char* path) {
-    char abs_path[256];
-    if (!vfs_tmp_make_abs_path(path, abs_path, (int)sizeof(abs_path))) return -1;
-    return newfs_mkdir(abs_path);
-}
-
-static int vfs_tmp_unlink(const char* path) {
-    char abs_path[256];
-    if (!vfs_tmp_make_abs_path(path, abs_path, (int)sizeof(abs_path))) return -1;
-    return newfs_unlink(abs_path);
-}
-
-static VFS_Operations vfs_tmp_ops = {
-    .open = vfs_tmp_open,
-    .close = vfs_tmp_close,
-    .read = vfs_tmp_read,
-    .write = vfs_tmp_write,
-    .readdir = 0,
-    .mkdir = vfs_tmp_mkdir,
-    .unlink = vfs_tmp_unlink
-};
-
-// ============================================================================
 // VFS Public API
 // ============================================================================
 
@@ -637,7 +565,6 @@ int vfs_init(void) {
     if (disk_fs_init() != 0) {
         vfs_mount("/proc", &vfs_proc_ops);
         vfs_mount("/dev", &vfs_dev_ops);
-        vfs_mount("/tmp", &vfs_tmp_ops);
         return 0;
     }
     
@@ -649,7 +576,6 @@ int vfs_init(void) {
     // Mount special filesystems
     vfs_mount("/proc", &vfs_proc_ops);
     vfs_mount("/dev", &vfs_dev_ops);
-    vfs_mount("/tmp", &vfs_tmp_ops);
     
     return 0;
 }

@@ -550,7 +550,8 @@ int disk_fs_format(void) {
         return -1;
     }
 
-    if (inode_create_directory("/tmp", INODE_PERM_OWNER_R | INODE_PERM_OWNER_W | INODE_PERM_OWNER_X, 0, 0) < 0) {
+    if (inode_create_directory("/Pictures", INODE_PERM_OWNER_R | INODE_PERM_OWNER_W | INODE_PERM_OWNER_X, 0, 0) < 0 ||
+        inode_create_directory("/Documents", INODE_PERM_OWNER_R | INODE_PERM_OWNER_W | INODE_PERM_OWNER_X, 0, 0) < 0) {
         return -1;
     }
 

@@ -22,15 +22,17 @@ extern int disk_fs_init(void);
 extern int disk_fs_format(void);
 
 static int vfs_ready = 0;
+static int ensure_newfs_directory(const char* path) {
+    FInode inode;
+    if (newfs_stat(path, &inode) >= 0) {
+        return (inode.mode & INODE_MODE_DIR) != 0;
+    }
+    return newfs_mkdir(path) >= 0;
+}
+
 static int ensure_newfs_layout(void) {
-    FInode tmp_inode;
-    if (newfs_stat("/tmp", &tmp_inode) >= 0) {
-        return 1;
-    }
-    if (newfs_mkdir("/tmp") >= 0) {
-        return 1;
-    }
-    return 0;
+    return ensure_newfs_directory("/Pictures") &&
+           ensure_newfs_directory("/Documents");
 }
 
 int fs_runtime_ensure_newfs(void) {
@@ -52,6 +54,7 @@ int fs_runtime_ensure_newfs(void) {
     }
 
     if (!ensure_newfs_layout()) return 0;
+    if (disk_fs_flush() != 0) return 0;
 
     // Initialize underlying fd table used by disk backend and then VFS mounts.
     newfs_fd_init();

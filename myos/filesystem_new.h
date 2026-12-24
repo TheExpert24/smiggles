@@ -4,16 +4,15 @@
 #include <stdint.h>
 
 // ============================================================================
-// On-Disk Filesystem Format (ext2-like, 4KB blocks)
+// On-Disk Filesystem Format (ext2-like, 4KB blocks
 // ============================================================================
 
-// Magic number to identify our filesystem
-#define FS_MAGIC 0x534D4947u  /* 'SMIG' */
+#define FS_MAGIC 0x534D4947u  /* 'SMIG' :D*/
 #define FS_VERSION 1u
 #define FS_BLOCK_SIZE 4096
 #define FS_BLOCK_BITS (FS_BLOCK_SIZE * 8)
 
-// Sector layout (512-byte sectors):
+// Sector layout 512-byte sectors:
 #define FS_SUPERBLOCK_SECTOR 2
 #define FS_INODE_BITMAP_SECTOR 3
 #define FS_BLOCK_BITMAP_START_SECTOR 4
@@ -23,7 +22,7 @@
 
 // Inode and block counts
 #define FS_TOTAL_INODES 4096
-#define FS_TOTAL_BLOCKS 2048  // 2048 * 4KB = 8MB
+#define FS_TOTAL_BLOCKS 2048  // 2048 * 4KB =8MB
 
 // Superblock: 256 bytes, stored at sector 2
 typedef struct __attribute__((packed)) {
@@ -70,7 +69,7 @@ typedef struct __attribute__((packed)) {
     uint32_t file_acl_high;      // High 32 bits of file ACL
     uint32_t author_uid;         // Author's UID
     
-    uint8_t reserved[256 - 112]; // Padding to 256 bytes
+    uint8_t reserved[256 - 116]; // Padding to 256 bytes
 } FInode;
 
 // File mode bits
@@ -101,9 +100,9 @@ typedef struct __attribute__((packed)) {
 #define DIRENT_TYPE_FILE    1
 #define DIRENT_TYPE_DIR     2
 
-// ============================================================================
+// ===========================================================================
 // VFS Abstraction Layer
-// ============================================================================
+// ==========================================================================
 
 // VFS operations function pointers
 typedef struct VFS_Operations {

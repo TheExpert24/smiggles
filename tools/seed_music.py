@@ -156,7 +156,9 @@ def main(argv):
     with img_path.open("r+b") as f:
         sb = read_sector(f, FS_SUPERBLOCK_SECTOR)
         magic, _, _, _, _, _, free_blocks, free_inodes, *_ = struct.unpack_from(SUPERBLOCK_FMT, sb, 0)
-        if magic != FS_MAGIC: return 1
+        if magic != FS_MAGIC:
+            print("Filesystem is not initialized; skipping music seeding until after the first boot.")
+            return 0
         inode_bitmap = read_sector(f, FS_INODE_BITMAP_SECTOR)
         block_bitmap = bytearray()
         block_bitmap.extend(read_sector(f, FS_BLOCK_BITMAP_START_SECTOR))

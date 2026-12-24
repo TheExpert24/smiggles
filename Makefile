@@ -20,7 +20,6 @@ usb-image:
 	"$(MAKE)" -C $(SUBDIR) usb-image
 run:
 	"$(MAKE)" -C $(SUBDIR) all
-	"$(MAKE)" -C $(SUBDIR) seed_bgf
 	@cd tools && python3 seed_music.py ../$(SUBDIR)/hdd.img
 	@$(QEMU_RUN) \
 		$(QEMU_DISPLAY) \

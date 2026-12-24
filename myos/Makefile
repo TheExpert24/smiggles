@@ -104,10 +104,7 @@ HDD_QEMU_OPTS ?= file=hdd.img,format=raw,if=ide,bus=0,unit=0
 hdd.img:
 	@if [ ! -f $@ ]; then qemu-img create -f raw $@ 10M; fi
 
-seed_bgf: hdd.img
-	@cd ../tools && python3 seed_badapple.py ../myos/hdd.img
-
-run: smiggles.iso hdd.img seed_bgf
+run: smiggles.iso hdd.img
 	@echo "Launcher redirected upstream."
 
 clean:
@@ -116,4 +113,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all run clean seed_bgf usb-image
+.PHONY: all run clean usb-image
