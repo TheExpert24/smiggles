@@ -42,7 +42,7 @@ typedef struct {
 
 typedef struct {
     char text[GUI_TEXT_CAPACITY];
-    char filename[64];
+    char filename[256];
     int length;
     int cursor;
     int modified;
@@ -303,6 +303,16 @@ static int gui_browser_row_at(int x, int y, int w, int h,
     return gui_browser_visible_entry(entries, count, scroll + row);
 }
 
+static int gui_browser_list_contains(int x, int y, int w, int h,
+                                     int mouse_x, int mouse_y) {
+    int tree_w = (w - 18) / 3;
+    int list_x = x + 9 + tree_w + 4;
+    int list_y = y + GUI_BROWSER_CONTENT_Y + 18;
+    int list_w = w - (list_x - x) - 9;
+    return gui_rect_contains(mouse_x, mouse_y, list_x, list_y, list_w,
+                             gui_browser_rows(h) * GUI_BROWSER_ROW_HEIGHT);
+}
+
 static int gui_browser_is_text_file(const char* name) {
     int length = 0;
     while (name[length]) length++;
@@ -446,6 +456,39 @@ static int gui_browser_rename_entry(const char* directory,
     return vfs_rename(source, target) == 0;
 }
 
+static int gui_browser_create_folder(const char* directory,
+                                    const char* name) {
+    if (!name[0] || mini_strcmp(name, ".") == 0 ||
+        mini_strcmp(name, "..") == 0) return 0;
+    for (int i = 0; name[i]; i++)
+        if (name[i] == '/' || i >= DIRENT_NAME_MAX) return 0;
+    char target[256];
+    if (!gui_browser_join_path(target, directory, name)) return 0;
+    FInode stat;
+    if (vfs_stat(target, &stat) >= 0) return 0;
+    return vfs_mkdir(target) == 0;
+}
+
+static int gui_browser_register_click(unsigned int frame, int picker,
+                                      int window, int entry,
+                                      const char* path,
+                                      unsigned int* last_frame,
+                                      int* last_picker, int* last_window,
+                                      int* last_entry, char* last_path,
+                                      int* last_valid) {
+    int is_double = *last_valid && frame - *last_frame <= 50 &&
+                    picker == *last_picker && window == *last_window &&
+                    entry == *last_entry &&
+                    mini_strcmp(path, last_path) == 0;
+    *last_frame = frame;
+    *last_picker = picker;
+    *last_window = window;
+    *last_entry = entry;
+    str_copy(last_path, path, 256);
+    *last_valid = !is_double;
+    return is_double;
+}
+
 static int gui_browser_apply_rename(GuiWindow* windows, int window_index,
                                     int entry_index, const char* new_name) {
     if (window_index < 0 || window_index >= GUI_MAX_WINDOWS ||
@@ -526,15 +569,18 @@ static int gui_save_as_document(int index, const char* filename) {
 
     if (filename[0] == '\0') return 0;
 
-    char path[80];
+    char path[256];
     int len = 0;
 
-    while (filename[len] != '\0' && len < 59) {
+    while (filename[len] != '\0' && len < 251) {
         path[len] = filename[len];
         len++;
     }
 
     path[len] = '\0';
+
+    if (filename[len] != '\0')
+        return 0;
 
     int has_extension = 0;
 
@@ -555,7 +601,7 @@ static int gui_save_as_document(int index, const char* filename) {
     }
 
     int old_length = 0;
-    while (doc->filename[old_length] != '\0' && old_length < 63)
+    while (doc->filename[old_length] != '\0' && old_length < 255)
         old_length++;
 
     for (int i = 0; i <= len; i++)
@@ -569,6 +615,7 @@ static int gui_save_as_document(int index, const char* filename) {
 
     return 1;
 }
+
 static void gui_draw_beveled_rect(int x, int y, int w, int h,
                                   uint32_t light, uint32_t dark) {
     display_draw_rect((uint32_t)x, (uint32_t)y,
@@ -1141,13 +1188,15 @@ static void gui_draw_browser_view(int x, int y, int w, int h,
                                   uint32_t screen_height,
                                   const char* path,
                                   const DirectoryEntry* entries, int count,
-                                  int selected, int scroll, int picker) {
-    gui_draw_window(x, y, w, h, screen_width, screen_height);
+                                  int selected, int scroll,
+                                  int picker, int save_mode,
+                                  const char* filename) {
 
+    gui_draw_window(x, y, w, h, screen_width, screen_height);
     /* Title bar */
     display_draw_rect(x + 6, y + 3, w - 50, 18, GUI_BLUE);
     display_draw_text(x + 10, y + 5,
-                      picker ? "Open File" : "File Manager",
+                      picker ? (save_mode ? "Save File" : "Open File") : "File Manager",
                       GUI_LIGHT);
 
     /* Menu bar */
@@ -1279,53 +1328,65 @@ static void gui_draw_browser_view(int x, int y, int w, int h,
     }
 
 
-    /* Status bar */
+    /* Status bar / filename field */
     int status_y = y + h - 56;
 
     display_draw_rect(x + 8, status_y, w - 16, 18, GUI_GRAY);
     gui_draw_inset(x + 8, status_y, w - 16, 18);
 
-    char status[64];
-    int status_pos = 0;
+    if (save_mode) {
+        display_draw_text(x + 14, status_y + 2,
+                        "Filename:", GUI_BLACK);
 
-    int digits = visible_count;
-    char number[12];
-    int number_len = 0;
+        display_draw_rect(x + 88, status_y + 2,
+                        w - 112, 14, GUI_LIGHT);
+        gui_draw_inset(x + 88, status_y + 2,
+                    w - 112, 14);
 
-    if (digits == 0) {
-        number[number_len++] = '0';
+        display_draw_text(x + 93, status_y + 3,
+                        filename, GUI_BLACK);
     } else {
-        char reversed[12];
+        char status[64];
+        int status_pos = 0;
 
-        while (digits > 0 && number_len < 11) {
-            reversed[number_len++] = '0' + digits % 10;
-            digits /= 10;
+        int digits = visible_count;
+        char number[12];
+        int number_len = 0;
+
+        if (digits == 0) {
+            number[number_len++] = '0';
+        } else {
+            char reversed[12];
+
+            while (digits > 0 && number_len < 11) {
+                reversed[number_len++] = '0' + digits % 10;
+                digits /= 10;
+            }
+
+            for (int i = 0; i < number_len; i++)
+                number[i] = reversed[number_len - i - 1];
         }
 
+        const char* prefix = "Objects: ";
+
+        while (*prefix)
+            status[status_pos++] = *prefix++;
+
         for (int i = 0; i < number_len; i++)
-            number[i] = reversed[number_len - i - 1];
-    }
+            status[status_pos++] = number[i];
 
-    const char* prefix = "Objects: ";
+        const char* suffix = " items";
 
-    while (*prefix)
-        status[status_pos++] = *prefix++;
+        while (*suffix)
+            status[status_pos++] = *suffix++;
 
-    for (int i = 0; i < number_len; i++)
-        status[status_pos++] = number[i];
+        status[status_pos] = '\0';
 
-    const char* suffix = " items";
-
-    while (*suffix)
-        status[status_pos++] = *suffix++;
-
-    status[status_pos] = '\0';
-
-    display_draw_text(x + 14, status_y + 2,
-                    gui_browser_status[0]
-                        ? gui_browser_status : status,
-                    GUI_BLACK);
-    /* Bottom buttons */
+        display_draw_text(x + 14, status_y + 2,
+                        gui_browser_status[0]
+                            ? gui_browser_status : status,
+                        GUI_BLACK);
+    }    /* Bottom buttons */
     int button_y = y + h - 30;
 
     gui_draw_button(x + 10, button_y, 58, 22);
@@ -1334,17 +1395,21 @@ static void gui_draw_browser_view(int x, int y, int w, int h,
 
     gui_draw_button(x + 76, button_y, 70, 22);
     display_draw_text(x + 87, button_y + 4,
-                      "Open", GUI_BLACK);
-
+                    save_mode ? "Save" : "Open", GUI_BLACK);
     gui_draw_button(x + 154, button_y, 74, 22);
     display_draw_text(x + 161, button_y + 4,
                       picker ? "Cancel" : "Close", GUI_BLACK);
 }
 
 
-static void gui_draw_context_menu(int x, int y) {
-    display_draw_rect(x, y, 112, 88, GUI_GRAY);
-    gui_draw_beveled_rect(x, y, 112, 88, GUI_LIGHT, GUI_BLACK);
+static void gui_draw_context_menu(int x, int y, int new_folder_only) {
+    int height = new_folder_only ? 28 : 88;
+    display_draw_rect(x, y, 112, height, GUI_GRAY);
+    gui_draw_beveled_rect(x, y, 112, height, GUI_LIGHT, GUI_BLACK);
+    if (new_folder_only) {
+        display_draw_text(x + 10, y + 7, "New Folder", GUI_BLACK);
+        return;
+    }
     display_draw_text(x + 10, y + 7, "Open", GUI_BLACK);
     display_draw_text(x + 10, y + 26, "Copy", GUI_BLACK);
     display_draw_text(x + 10, y + 45, "Rename", GUI_BLACK);
@@ -1352,12 +1417,14 @@ static void gui_draw_context_menu(int x, int y) {
 }
 
 static void gui_draw_rename_dialog(int screen_width, int screen_height,
-                                   const char* name) {
+                                   const char* name, int create_folder) {
     int x = screen_width / 2 - 150;
     int y = screen_height / 2 - 65;
     display_draw_rect(x, y, 300, 130, GUI_GRAY);
     gui_draw_beveled_rect(x, y, 300, 130, GUI_LIGHT, GUI_BLACK);
-    display_draw_text(x + 12, y + 12, "Rename file", GUI_BLACK);
+    display_draw_text(x + 12, y + 12,
+                      create_folder ? "New folder" : "Rename item",
+                      GUI_BLACK);
     display_draw_rect(x + 12, y + 42, 276, 22, GUI_LIGHT);
     gui_draw_beveled_rect(x + 12, y + 42, 276, 22, GUI_DARK, GUI_LIGHT);
     display_draw_text(x + 17, y + 46, name, GUI_BLACK);
@@ -1437,7 +1504,7 @@ void gui_run_test_window(void) {
     int save_as_open = 0;
     char save_as_name[64] = "";
     int open_dialog = 0;
-    char picker_path[256] = "/";
+    int picker_save_mode = 0;    char picker_path[256] = "/";
     int picker_selected = -1;
     int picker_scroll = 0;
     int context_open = 0;
@@ -1445,10 +1512,19 @@ void gui_run_test_window(void) {
     int context_y = 0;
     int context_window = -1;
     int context_entry = -1;
+    int context_picker = 0;
     int rename_open = 0;
+    int create_folder_open = 0;
     char rename_name[64] = "";
     int rename_length = 0;
     int save_as_length = 0;
+    unsigned int gui_frame = 0;
+    unsigned int last_click_frame = 0;
+    int last_click_picker = 0;
+    int last_click_window = -1;
+    int last_click_entry = -1;
+    int last_click_valid = 0;
+    char last_click_path[256] = "";
     int shift = 0;
     int ctrl = 0;
     int extended_key = 0;
@@ -1456,6 +1532,7 @@ void gui_run_test_window(void) {
     int mouse_y = (int)screen_height / 2;
 
     while (1) {
+        gui_frame++;
         cursor_blink_counter++;
         if (cursor_blink_counter >= 9) {
             cursor_blink_counter = 0;
@@ -1487,19 +1564,18 @@ void gui_run_test_window(void) {
                             windows[i].browser_path, gui_browser_entries,
                             gui_browser_entry_count,
                             windows[i].browser_selected,
-                            windows[i].browser_scroll, 0);
+                            windows[i].browser_scroll, 0, 0, "");
                     }
                 }
             }
         }
         gui_draw_start_menu(start_menu_open);
         gui_draw_applications_menu(applications_menu_open);
-        if (save_as_open)
-            gui_draw_save_as_dialog(screen_width, screen_height, save_as_name);
         if (context_open)
-            gui_draw_context_menu(context_x, context_y);
+            gui_draw_context_menu(context_x, context_y, context_entry < 0);
         if (rename_open)
-            gui_draw_rename_dialog(screen_width, screen_height, rename_name);
+            gui_draw_rename_dialog(screen_width, screen_height, rename_name,
+                                   create_folder_open);
         if (open_dialog) {
             int picker_w = screen_width < 476 ? (int)screen_width - 16 : 460;
             int picker_h = screen_height < 356 ? (int)screen_height - 16 : 340;
@@ -1509,7 +1585,7 @@ void gui_run_test_window(void) {
             gui_draw_browser_view(picker_x, picker_y, picker_w, picker_h,
                                   screen_width, screen_height, picker_path,
                                   gui_browser_entries, gui_browser_entry_count,
-                                  picker_selected, picker_scroll, 1);
+                                  picker_selected, picker_scroll, 1, picker_save_mode, save_as_name);
         }
         gui_draw_cursor(mouse_x, mouse_y);
         display_present_framebuffer();
@@ -1545,43 +1621,80 @@ void gui_run_test_window(void) {
             }
 
             if ((mouse.changed_buttons & 2u) && (mouse.buttons & 2u) &&
-                !open_dialog && !rename_open && !save_as_open) {
+                !rename_open) {
                 context_open = 0;
-                for (int z = next_z - 1; z >= 1; z--) {
-                    int hit = -1;
-                    for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
-                        if (windows[i].used && windows[i].z == z &&
-                            gui_rect_contains(mouse_x, mouse_y, windows[i].x,
-                                              windows[i].y, windows[i].w,
-                                              windows[i].h)) {
-                            hit = i;
-                            break;
-                        }
+                if (open_dialog) {
+                    int picker_w = screen_width < 476
+                        ? (int)screen_width - 16 : 460;
+                    int picker_h = screen_height < 356
+                        ? (int)screen_height - 16 : 340;
+                    int picker_x = ((int)screen_width - picker_w) / 2;
+                    int picker_y = ((int)screen_height - picker_h) / 2;
+                    gui_browser_reload(picker_path);
+                    int row = gui_browser_row_at(
+                        picker_x, picker_y, picker_w, picker_h, picker_scroll,
+                        mouse_x, mouse_y, gui_browser_entries,
+                        gui_browser_entry_count);
+                    if (row < 0 && gui_browser_list_contains(
+                            picker_x, picker_y, picker_w, picker_h,
+                            mouse_x, mouse_y)) {
+                        context_picker = 1;
+                        context_window = -1;
+                        context_entry = -1;
+                        context_x = mouse_x + 2;
+                        context_y = mouse_y + 2;
+                        if (context_x + 112 > (int)screen_width)
+                            context_x = (int)screen_width - 112;
+                        if (context_y + (row < 0 ? 28 : 88) >
+                            (int)screen_height)
+                            context_y = (int)screen_height -
+                                        (row < 0 ? 28 : 88);
+                        context_open = 1;
                     }
-                    if (hit < 0) continue;
-                    if (windows[hit].type == 3) {
-                        active = hit;
-                        windows[hit].z = next_z++;
-                        gui_browser_reload(windows[hit].browser_path);
-                        int row = gui_browser_row_at(
-                            windows[hit].x, windows[hit].y,
-                            windows[hit].w, windows[hit].h,
-                            windows[hit].browser_scroll, mouse_x, mouse_y,
-                            gui_browser_entries, gui_browser_entry_count);
-                        if (row >= 0) {
-                            windows[hit].browser_selected = row;
-                            context_window = hit;
-                            context_entry = row;
-                            context_x = mouse_x + 2;
-                            context_y = mouse_y + 2;
-                            if (context_x + 112 > (int)screen_width)
-                                context_x = (int)screen_width - 112;
-                            if (context_y + 88 > (int)screen_height)
-                                context_y = (int)screen_height - 88;
-                            context_open = 1;
+                } else {
+                    for (int z = next_z - 1; z >= 1; z--) {
+                        int hit = -1;
+                        for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+                            if (windows[i].used && windows[i].z == z &&
+                                gui_rect_contains(mouse_x, mouse_y,
+                                    windows[i].x, windows[i].y,
+                                    windows[i].w, windows[i].h)) {
+                                hit = i;
+                                break;
+                            }
                         }
+                        if (hit < 0) continue;
+                        if (windows[hit].type == 3) {
+                            active = hit;
+                            windows[hit].z = next_z++;
+                            gui_browser_reload(windows[hit].browser_path);
+                            int row = gui_browser_row_at(
+                                windows[hit].x, windows[hit].y,
+                                windows[hit].w, windows[hit].h,
+                                windows[hit].browser_scroll, mouse_x, mouse_y,
+                                gui_browser_entries, gui_browser_entry_count);
+                            if (row >= 0 || gui_browser_list_contains(
+                                    windows[hit].x, windows[hit].y,
+                                    windows[hit].w, windows[hit].h,
+                                    mouse_x, mouse_y)) {
+                                context_picker = 0;
+                                context_window = hit;
+                                context_entry = row;
+                                if (row >= 0)
+                                    windows[hit].browser_selected = row;
+                                context_x = mouse_x + 2;
+                                context_y = mouse_y + 2;
+                                if (context_x + 112 > (int)screen_width)
+                                    context_x = (int)screen_width - 112;
+                                if (context_y + (row < 0 ? 28 : 88) >
+                                    (int)screen_height)
+                                    context_y = (int)screen_height -
+                                                (row < 0 ? 28 : 88);
+                                context_open = 1;
+                            }
+                        }
+                        break;
                     }
-                    break;
                 }
             }
 
@@ -1592,64 +1705,151 @@ void gui_run_test_window(void) {
                     int dialog_y = (int)screen_height / 2 - 65;
                     if (gui_rect_contains(mouse_x, mouse_y,
                                           dialog_x + 172, dialog_y + 92, 52, 24)) {
-                        gui_browser_apply_rename(windows, context_window,
-                                                 context_entry, rename_name);
+                        if (create_folder_open) {
+                            const char* directory = context_picker
+                                ? picker_path : windows[context_window].browser_path;
+                            int created = gui_browser_create_folder(
+                                directory, rename_name);
+                            gui_browser_cached_path[0] = '\0';
+                            gui_browser_reload(directory);
+                            str_copy(gui_browser_status,
+                                     created ? "Folder created"
+                                             : "Create folder failed",
+                                     sizeof(gui_browser_status));
+                        } else {
+                            gui_browser_apply_rename(windows, context_window,
+                                                     context_entry, rename_name);
+                        }
                         rename_open = 0;
+                        create_folder_open = 0;
                     } else if (gui_rect_contains(mouse_x, mouse_y,
                                                  dialog_x + 230, dialog_y + 92, 58, 24)) {
                         rename_open = 0;
+                        create_folder_open = 0;
                     }
-                } else if (save_as_open) {
-                    int dialog_x = (int)screen_width / 2 - 130;
-                    int dialog_y = (int)screen_height / 2 - 65;
-                    if (gui_rect_contains(mouse_x, mouse_y,dialog_x + 155, dialog_y + 94, 40, 24)) {
-                        if (active >= 0 && windows[active].used && windows[active].type == 1) {
-                            if (gui_save_as_document(active, save_as_name))
-                                save_as_open = 0;
+                }
+
+                    else if (open_dialog && !context_open) {
+                        int picker_w = screen_width < 476
+                            ? (int)screen_width - 16 : 460;
+                        int picker_h = screen_height < 356
+                            ? (int)screen_height - 16 : 340;
+
+                        int picker_x = ((int)screen_width - picker_w) / 2;
+                        int picker_y = ((int)screen_height - picker_h) / 2;
+                        int button_y = picker_y + picker_h - 30;
+
+                        if (gui_rect_contains(mouse_x, mouse_y,
+                                            picker_x + 10, button_y, 58, 22)) {
+                            gui_browser_parent(picker_path);
+                            picker_selected = -1;
+                            picker_scroll = 0;
+                            gui_browser_cached_path[0] = '\0';
+                            gui_browser_status[0] = '\0';
                         }
-                    } else if (gui_rect_contains(mouse_x, mouse_y,dialog_x + 200, dialog_y + 94, 48, 24)) {
-                        save_as_open = 0;
-                    }
-                }
-                else if (open_dialog) {
-                    int picker_w = screen_width < 476 ? (int)screen_width - 16 : 460;
-                    int picker_h = screen_height < 356 ? (int)screen_height - 16 : 340;
-                    int picker_x = ((int)screen_width - picker_w) / 2;
-                    int picker_y = ((int)screen_height - picker_h) / 2;
-                    int button_y = picker_y + picker_h - 30;
-                    if (gui_rect_contains(mouse_x, mouse_y,
-                                          picker_x + 10, button_y, 58, 22)) {
-                        gui_browser_parent(picker_path);
-                        picker_selected = -1;
-                        picker_scroll = 0;
-                        gui_browser_cached_path[0] = '\0';
-                        gui_browser_status[0] = '\0';
-                    } else if (gui_rect_contains(mouse_x, mouse_y,
-                                                 picker_x + 76, button_y, 70, 22)) {
-                        if (gui_browser_activate(picker_path, &picker_selected,
-                                                 &picker_scroll, windows, &active,
-                                                 &next_z, screen_width,
-                                                 screen_height))
+                        else if (gui_rect_contains(mouse_x, mouse_y,
+                                                picker_x + 76, button_y, 70, 22)) {
+
+                            if (picker_save_mode) {
+                                gui_browser_reload(picker_path);
+
+                                if (picker_selected >= 0 &&
+                                    picker_selected < gui_browser_entry_count &&
+                                    gui_browser_entries[picker_selected].file_type
+                                        == DIRENT_TYPE_DIR) {
+
+                                    gui_browser_activate(
+                                        picker_path, &picker_selected,
+                                        &picker_scroll, windows, &active,
+                                        &next_z, screen_width, screen_height);
+
+                                } else if (active >= 0 &&
+                                        windows[active].used &&
+                                        windows[active].type == 1) {
+
+                                    char target[256];
+
+                                    if (gui_browser_join_path(
+                                            target, picker_path, save_as_name)) {
+
+                                        if (gui_save_as_document(active, target)) {
+                                            open_dialog = 0;
+                                            save_as_open = 0;
+                                            picker_save_mode = 0;
+                                        } else {
+                                            str_copy(gui_browser_status,
+                                                    "Could not save file",
+                                                    sizeof(gui_browser_status));
+                                        }
+                                    } else {
+                                        str_copy(gui_browser_status,
+                                                "Path is too long",
+                                                sizeof(gui_browser_status));
+                                    }
+                                }
+                            } else {
+                                if (gui_browser_activate(
+                                        picker_path, &picker_selected,
+                                        &picker_scroll, windows, &active,
+                                        &next_z, screen_width, screen_height)) {
+                                    open_dialog = 0;
+                                }
+                            }
+                        }
+                        else if (gui_rect_contains(mouse_x, mouse_y,
+                                                picker_x + 154, button_y, 74, 22)) {
                             open_dialog = 0;
-                    } else if (gui_rect_contains(mouse_x, mouse_y,
-                                                 picker_x + 154, button_y, 74, 22)) {
-                        open_dialog = 0;
-                    } else {
-                        int row = gui_browser_row_at(
-                            picker_x, picker_y, picker_w, picker_h,
-                            picker_scroll, mouse_x, mouse_y,
-                            gui_browser_entries, gui_browser_entry_count);
-                        if (row >= 0) picker_selected = row;
+                            save_as_open = 0;
+                            picker_save_mode = 0;
+                        }
+                        else {
+                            int row = gui_browser_row_at(
+                                picker_x, picker_y, picker_w, picker_h,
+                                picker_scroll, mouse_x, mouse_y,
+                                gui_browser_entries, gui_browser_entry_count);
+
+                            if (row >= 0) {
+                                gui_browser_reload(picker_path);
+                                int is_folder = gui_browser_entries[row].file_type
+                                    == DIRENT_TYPE_DIR;
+                                int is_double = gui_browser_register_click(
+                                    gui_frame, 1, -1, row, picker_path,
+                                    &last_click_frame, &last_click_picker,
+                                    &last_click_window, &last_click_entry,
+                                    last_click_path, &last_click_valid);
+                                picker_selected = row;
+                                if (is_folder && is_double)
+                                    gui_browser_activate(
+                                        picker_path, &picker_selected,
+                                        &picker_scroll, windows, &active,
+                                        &next_z, screen_width, screen_height);
+                            }
+                        }
                     }
-                }
-                else if (context_open) {
+                    else if (context_open) {
                     int item = (mouse_y - context_y - 4) / 19;
-                    if (context_window >= 0 &&
+                    if (!context_picker && context_window >= 0 &&
                         context_window < GUI_MAX_WINDOWS &&
                         windows[context_window].used)
                         gui_browser_reload(
                             windows[context_window].browser_path);
-                    if (context_window >= 0 &&
+                    if (context_picker)
+                        gui_browser_reload(picker_path);
+                    if (context_entry < 0 &&
+                        gui_rect_contains(mouse_x, mouse_y, context_x,
+                                          context_y, 112, 28)) {
+                        create_folder_open = 1;
+                        rename_length = 0;
+                        rename_name[0] = '\0';
+                        if (context_picker)
+                            picker_selected = -1;
+                        else if (context_window >= 0 &&
+                                 context_window < GUI_MAX_WINDOWS)
+                            windows[context_window].browser_selected = -1;
+                        rename_open = 1;
+                        context_open = 0;
+                    } else if (!context_picker &&
+                        context_window >= 0 &&
                         context_window < GUI_MAX_WINDOWS &&
                         windows[context_window].used &&
                         gui_rect_contains(mouse_x, mouse_y,
@@ -1680,6 +1880,7 @@ void gui_run_test_window(void) {
                                      sizeof(gui_browser_status));
                             context_open = 0;
                         } else if (item == 2) {
+                            create_folder_open = 0;
                             rename_length = 0;
                             while (gui_browser_entries[context_entry].name[rename_length] &&
                                    rename_length < (int)sizeof(rename_name) - 1) {
@@ -1837,8 +2038,22 @@ void gui_run_test_window(void) {
                                     w->browser_scroll, mouse_x, mouse_y,
                                     gui_browser_entries, gui_browser_entry_count);
                                 if (row >= 0) {
+                                    int is_folder = gui_browser_entries[row].file_type
+                                        == DIRENT_TYPE_DIR;
+                                    int is_double = gui_browser_register_click(
+                                        gui_frame, 0, active, row, w->browser_path,
+                                        &last_click_frame, &last_click_picker,
+                                        &last_click_window, &last_click_entry,
+                                        last_click_path, &last_click_valid);
                                     w->browser_selected = row;
                                     gui_browser_status[0] = '\0';
+                                    if (is_folder && is_double)
+                                        gui_browser_activate(
+                                            w->browser_path,
+                                            &w->browser_selected,
+                                            &w->browser_scroll, windows,
+                                            &active, &next_z, screen_width,
+                                            screen_height);
                                 }
                             }
                         } else if (file_dropdown_hit) {
@@ -1866,24 +2081,54 @@ void gui_run_test_window(void) {
                                     }
                                 }
                             } else if (item_y < 48) {
+                                /* Open */
                                 open_dialog = 1;
+                                picker_save_mode = 0;
+                                save_as_open = 0;
+
                                 str_copy(picker_path, "/", sizeof(picker_path));
                                 picker_selected = -1;
                                 picker_scroll = 0;
+
                                 gui_browser_cached_path[0] = '\0';
                                 gui_browser_status[0] = '\0';
+
                             } else if (item_y < 72) {
-                                if (documents[active].filename[0] != '\0')
+                                /* Save */
+                                if (documents[active].filename[0] != '\0') {
                                     gui_save_document(active);
-                                else {
+                                } else {
+                                    /* Unsaved document: use Save As */
+                                    open_dialog = 1;
+                                    picker_save_mode = 1;
                                     save_as_open = 1;
+
                                     save_as_length = 0;
                                     save_as_name[0] = '\0';
+
+                                    str_copy(picker_path, "/", sizeof(picker_path));
+                                    picker_selected = -1;
+                                    picker_scroll = 0;
+
+                                    gui_browser_cached_path[0] = '\0';
+                                    gui_browser_status[0] = '\0';
                                 }
+
                             } else {
+                                /* Save As */
+                                open_dialog = 1;
+                                picker_save_mode = 1;
                                 save_as_open = 1;
+
                                 save_as_length = 0;
                                 save_as_name[0] = '\0';
+
+                                str_copy(picker_path, "/", sizeof(picker_path));
+                                picker_selected = -1;
+                                picker_scroll = 0;
+
+                                gui_browser_cached_path[0] = '\0';
+                                gui_browser_status[0] = '\0';
                             }
                         file_menu_open = 0;
                         } else if (file_button_hit) {
@@ -1957,16 +2202,21 @@ void gui_run_test_window(void) {
             else if (extended_key)
                 extended_key = 0;
             else if (scancode == 0x01) {
-                if (rename_open)
+                if (rename_open) {
                     rename_open = 0;
-                else if (save_as_open)
-                    save_as_open = 0;
-                else if (open_dialog)
+                    create_folder_open = 0;
+                }
+                else if (open_dialog) {
                     open_dialog = 0;
-                else if (context_open)
+                    save_as_open = 0;
+                    picker_save_mode = 0;
+                }
+                else if (context_open) {
                     context_open = 0;
-                else
+                }
+                else {
                     break;
+                }
             }
             if (was_extended) {
                 if (!(scancode & 0x80) &&
@@ -2010,12 +2260,23 @@ void gui_run_test_window(void) {
             else if (ctrl && scancode == 0x1F) {
                 if (active >= 0 && windows[active].used &&
                     windows[active].type == 1) {
-                    if (documents[active].filename[0] != '\0')
+
+                    if (documents[active].filename[0] != '\0') {
                         gui_save_document(active);
-                    else {
+                    } else {
+                        open_dialog = 1;
+                        picker_save_mode = 1;
                         save_as_open = 1;
+
                         save_as_length = 0;
                         save_as_name[0] = '\0';
+
+                        str_copy(picker_path, "/", sizeof(picker_path));
+                        picker_selected = -1;
+                        picker_scroll = 0;
+
+                        gui_browser_cached_path[0] = '\0';
+                        gui_browser_status[0] = '\0';
                     }
                 }
             }
@@ -2026,9 +2287,24 @@ void gui_run_test_window(void) {
                         rename_name[rename_length] = '\0';
                     }
                 } else if (scancode == 0x1C) {
-                    gui_browser_apply_rename(windows, context_window,
-                                             context_entry, rename_name);
+                    if (create_folder_open) {
+                        const char* directory = context_picker
+                            ? picker_path
+                            : windows[context_window].browser_path;
+                        int created = gui_browser_create_folder(
+                            directory, rename_name);
+                        gui_browser_cached_path[0] = '\0';
+                        gui_browser_reload(directory);
+                        str_copy(gui_browser_status,
+                                 created ? "Folder created"
+                                         : "Create folder failed",
+                                 sizeof(gui_browser_status));
+                    } else {
+                        gui_browser_apply_rename(windows, context_window,
+                                                 context_entry, rename_name);
+                    }
                     rename_open = 0;
+                    create_folder_open = 0;
                 } else {
                     char c = scancode_to_char(scancode, shift);
                     if (c >= 32 && c <= 126 &&
@@ -2038,40 +2314,72 @@ void gui_run_test_window(void) {
                     }
                 }
             }
-            else if (save_as_open && !(scancode & 0x80)) {
-                if (scancode == 0x0E) {
-                    if (save_as_length > 0) {
-                        save_as_length--;
-                        save_as_name[save_as_length] = '\0';
-                    }
-                } else if (scancode != 0x1C) {
-                    char c = scancode_to_char(scancode, shift);
-
-                    if (c >= 32 && c <= 126 &&
-                        save_as_length < 63) {
-                        save_as_name[save_as_length] = c;
-                        save_as_length++;
-                        save_as_name[save_as_length] = '\0';
-                    }
-                }
-            }
             else if (open_dialog && !(scancode & 0x80)) {
-                if (scancode == 0x0E) {
-                    gui_browser_parent(picker_path);
-                    picker_selected = -1;
-                    picker_scroll = 0;
-                    gui_browser_cached_path[0] = '\0';
-                } else if (scancode == 0x1C &&
-                           gui_browser_activate(picker_path,
-                                                &picker_selected,
-                                                &picker_scroll, windows,
-                                                &active, &next_z,
-                                                screen_width,
-                                                screen_height)) {
-                    open_dialog = 0;
+                if (picker_save_mode) {
+                    if (scancode == 0x0E) {
+                        if (save_as_length > 0) {
+                            save_as_length--;
+                            save_as_name[save_as_length] = '\0';
+                        }
+                    }
+                    else if (scancode == 0x1C) {
+                        gui_browser_reload(picker_path);
+                        if (picker_selected >= 0 &&
+                            picker_selected < gui_browser_entry_count &&
+                            gui_browser_entries[picker_selected].file_type ==
+                                DIRENT_TYPE_DIR) {
+                            gui_browser_activate(
+                                picker_path, &picker_selected, &picker_scroll,
+                                windows, &active, &next_z, screen_width,
+                                screen_height);
+                        } else if (active >= 0 && windows[active].used &&
+                            windows[active].type == 1 &&
+                            save_as_name[0] != '\0') {
+
+                            char target[256];
+
+                            if (gui_browser_join_path(
+                                    target, picker_path, save_as_name)) {
+
+                                if (gui_save_as_document(active, target)) {
+                                    open_dialog = 0;
+                                    save_as_open = 0;
+                                    picker_save_mode = 0;
+                                } else {
+                                    str_copy(gui_browser_status,
+                                            "Could not save file",
+                                            sizeof(gui_browser_status));
+                                }
+                            }
+                        }
+                    }
+                    else {
+                        char c = scancode_to_char(scancode, shift);
+
+                        if (c >= 32 && c <= 126 &&
+                            save_as_length < (int)sizeof(save_as_name) - 1) {
+
+                            save_as_name[save_as_length++] = c;
+                            save_as_name[save_as_length] = '\0';
+                        }
+                    }
                 }
-            }
-            else if (!(scancode & 0x80) && active >= 0 && windows[active].used && windows[active].type == 2) {
+                else {
+                    if (scancode == 0x0E) {
+                        gui_browser_parent(picker_path);
+                        picker_selected = -1;
+                        picker_scroll = 0;
+                        gui_browser_cached_path[0] = '\0';
+                    }
+                    else if (scancode == 0x1C &&
+                            gui_browser_activate(
+                                picker_path, &picker_selected,
+                                &picker_scroll, windows, &active,
+                                &next_z, screen_width, screen_height)) {
+                        open_dialog = 0;
+                    }
+                }
+            }            else if (!(scancode & 0x80) && active >= 0 && windows[active].used && windows[active].type == 2) {
                 GuiTerminal* terminal = &terminals[active];
                 cursor_visible = 1;
                 cursor_blink_counter = 0;
