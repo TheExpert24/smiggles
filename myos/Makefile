@@ -5,7 +5,7 @@ CFLAGS = -ffreestanding -m32 -O2 -Wall -Wextra -MMD -MP
 LDFLAGS = -T linker.ld -nostdlib
 
 #PUT PNGS TO SEED HERE as in PNG_FILES ?= image.png image2.png image3.png... etc
-PNG_FILES ?= dune.png bliss.png ocean.png
+PNG_FILES ?= bliss.png peasa.png
 PNG_ASSETS = $(addprefix ../tools/,$(PNG_FILES))
 
 QEMU ?= $(shell \

@@ -7,12 +7,11 @@
 #define GUI_DARK 0x808080
 #define GUI_LIGHT 0xFFFFFF
 #define GUI_BLACK 0x000000
-#define GUI_DESKTOP 0x008080
+#define GUI_DESKTOP 0x009D9D
 #define GUI_BLUE 0x000080
 #define GUI_TOPBAR_HEIGHT 48
 #define GUI_MAX_WINDOWS 8
 #define GUI_TEXT_CAPACITY 2048
-#define GUI_WALLPAPER_CAPACITY 12288
 #define GUI_TERMINAL_INPUT_CAPACITY 2048
 #define GUI_TERMINAL_OUTPUT_CAPACITY 8192
 #define GUI_BROWSER_ENTRIES 128
@@ -60,8 +59,7 @@ typedef struct {
 static GuiDocument documents[GUI_MAX_WINDOWS];
 static GuiTerminal terminals[GUI_MAX_WINDOWS];
 static PngImage gui_images[GUI_MAX_WINDOWS];
-static char gui_wallpaper[GUI_WALLPAPER_CAPACITY];
-static int gui_wallpaper_length = 0;
+static PngImage gui_desktop_wallpaper;
 static char gui_browser_status[80];
 static DirectoryEntry gui_browser_entries[GUI_BROWSER_ENTRIES];
 static int gui_browser_entry_count = 0;
@@ -69,23 +67,27 @@ static char gui_browser_cached_path[256];
 
 extern int fs_runtime_ensure_newfs(void);
 
-static void gui_load_wallpaper(void) {
-    gui_wallpaper_length = 0;
+static void gui_draw_desktop_wallpaper(uint32_t screen_width,
+                                       uint32_t screen_height) {
+    if (!gui_desktop_wallpaper.pixels ||
+        gui_desktop_wallpaper.width == 0 ||
+        gui_desktop_wallpaper.height == 0) {
+        display_draw_rect(0u, 0u, screen_width, screen_height, GUI_DESKTOP);
+        return;
+    }
 
-    if (!fs_runtime_ensure_newfs()) return;
-
-    int fd = vfs_open("/nixon.txt", FS_O_READ);
-    if (fd < 0) return;
-
-    int count = vfs_read(fd, gui_wallpaper,
-                         GUI_WALLPAPER_CAPACITY - 1);
-
-    vfs_close(fd);
-
-    if (count <= 0) return;
-
-    gui_wallpaper[count] = '\0';
-    gui_wallpaper_length = count;
+    for (uint32_t y = 0; y < screen_height; y++) {
+        uint32_t source_y =
+            (y * gui_desktop_wallpaper.height) / screen_height;
+        for (uint32_t x = 0; x < screen_width; x++) {
+            uint32_t source_x =
+                (x * gui_desktop_wallpaper.width) / screen_width;
+            display_draw_pixel(
+                x, y,
+                gui_desktop_wallpaper.pixels[
+                    source_y * gui_desktop_wallpaper.width + source_x]);
+        }
+    }
 }
 static void gui_terminal_append(GuiTerminal* terminal, const char* text) {
     if (!text) return;
@@ -727,6 +729,7 @@ static void gui_draw_topbar(uint32_t screen_width) {
     gui_draw_button(8, 10, 82, 28);
     display_draw_text(18u, 19u, "Start", GUI_BLACK);
     display_draw_text(106u, 19u, "Smiggles", GUI_BLACK);
+    display_draw_text(488u, 19u, "Wallpaper", GUI_BLACK);
     display_draw_text(234u, 19u, "Applications", GUI_BLACK);
     display_draw_text(400u, 19u, "Help", GUI_BLACK);
 
@@ -775,6 +778,46 @@ static void gui_draw_applications_menu(int open) {
     display_draw_text(x + 10, y + 57, "File Browser", GUI_BLACK);
     display_draw_text(x + 10, y + 81, "Image Viewer", GUI_BLACK);
 }
+
+static void gui_draw_wallpaper_menu(int open, int selected,
+                                    const char* status) {
+    if (!open) return;
+
+    int x = 480;
+    int y = GUI_TOPBAR_HEIGHT;
+    display_draw_rect(x, y, 150, 124, GUI_GRAY);
+    gui_draw_beveled_rect(x, y, 150, 124, GUI_LIGHT, GUI_BLACK);
+
+    static const char* const options[] = {
+        "Default", "Bliss", "Peasa Cuddy"
+    };
+    for (int i = 0; i < 4; i++) {
+        display_draw_text(x + 10, y + 8 + i * 22,
+                          i == selected ? ">" : " ", GUI_BLACK);
+        display_draw_text(x + 28, y + 8 + i * 22, options[i], GUI_BLACK);
+    }
+    if (status && status[0])
+        display_draw_text(x + 8, y + 100, status, 0xAA0000);
+}
+
+static int gui_select_wallpaper(int selection) {
+    static const char* const paths[] = {
+        0, "/Pictures/bliss.png", "/Pictures/peasa.png",
+    };
+    if (selection == 0) {
+        png_release(&gui_desktop_wallpaper);
+        return 1;
+    }
+    if (selection < 1 || selection >= 4) return 0;
+
+    PngImage loaded = {0, 0, 0};
+    if (!fs_runtime_ensure_newfs()) return 0;
+    if (!png_load(paths[selection], &loaded)) return 0;
+    png_release(&gui_desktop_wallpaper);
+    gui_desktop_wallpaper = loaded;
+    return 1;
+}
+
 static void gui_draw_cursor(int x, int y) {
     for (int row = 0; row <= 11; row++) 
         display_draw_rect((uint32_t)x, (uint32_t)(y + row),(uint32_t)(row + 1), 1u, GUI_LIGHT);
@@ -1634,7 +1677,7 @@ void gui_run_test_window(void) {
     }
     gui_browser_cached_path[0] = '\0';
     gui_browser_status[0] = '\0';
-    gui_load_wallpaper();
+    png_release(&gui_desktop_wallpaper);
 
     GuiWindow windows[GUI_MAX_WINDOWS];
     for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
@@ -1662,6 +1705,9 @@ void gui_run_test_window(void) {
     int resize_start_w = 0;
     int resize_start_h = 0;
     int start_menu_open = 0;
+    int wallpaper_menu_open = 0;
+    int wallpaper_selection = 0;
+    char wallpaper_status[24] = "";
     int cursor_blink_counter = 0;
     int cursor_visible = 1;
     int applications_menu_open = 0;
@@ -1721,8 +1767,7 @@ void gui_run_test_window(void) {
         unsigned char scancode;
 
         display_draw_rect(0u, 0u, screen_width, screen_height, 0x000000);
-        if (gui_wallpaper_length > 0)
-            display_draw_ascii_wallpaper(gui_wallpaper,(uint32_t)gui_wallpaper_length,0x00FF00);
+        gui_draw_desktop_wallpaper(screen_width, screen_height);
         gui_draw_topbar(screen_width);
         for (int z = 1; z < next_z; z++) {
             for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
@@ -1760,6 +1805,8 @@ void gui_run_test_window(void) {
         }
         gui_draw_start_menu(start_menu_open);
         gui_draw_applications_menu(applications_menu_open);
+        gui_draw_wallpaper_menu(wallpaper_menu_open, wallpaper_selection,
+                                wallpaper_status);
         if (context_open)
             gui_draw_context_menu(context_x, context_y, context_entry < 0);
         if (rename_open)
@@ -2122,9 +2169,34 @@ void gui_run_test_window(void) {
                 if (gui_rect_contains(mouse_x, mouse_y, 8, 10, 82, 28)) {
                     start_menu_open = !start_menu_open;
                     applications_menu_open = 0;
+                    wallpaper_menu_open = 0;
                 } else if (gui_rect_contains(mouse_x, mouse_y, 224, 10, 126, 28)) {
                     applications_menu_open = !applications_menu_open;
                     start_menu_open = 0;
+                    wallpaper_menu_open = 0;
+                } else if (gui_rect_contains(mouse_x, mouse_y, 480, 10,
+                                             112, 28)) {
+                    wallpaper_menu_open = !wallpaper_menu_open;
+                    start_menu_open = 0;
+                    applications_menu_open = 0;
+                } else if (wallpaper_menu_open) {
+                    if (gui_rect_contains(mouse_x, mouse_y, 480,
+                                          GUI_TOPBAR_HEIGHT, 150, 96)) {
+                        int selection =
+                            (mouse_y - GUI_TOPBAR_HEIGHT - 4) / 22;
+                        if (selection >= 0 && selection < 4) {
+                            if (gui_select_wallpaper(selection)) {
+                                wallpaper_selection = selection;
+                                wallpaper_status[0] = '\0';
+                                wallpaper_menu_open = 0;
+                            } else {
+                                str_copy(wallpaper_status, "Load failed",
+                                         sizeof(wallpaper_status));
+                            }
+                        }
+                    } else {
+                        wallpaper_menu_open = 0;
+                    }
                 } else if (applications_menu_open &&
                            gui_rect_contains(mouse_x, mouse_y, 220,
                                GUI_TOPBAR_HEIGHT, 176, 104)) {
@@ -2722,6 +2794,7 @@ void gui_run_test_window(void) {
     }
     for (int i = 0; i < GUI_MAX_WINDOWS; i++)
         png_release(&gui_images[i]);
+    png_release(&gui_desktop_wallpaper);
     display_clear_framebuffer();
     display_flush_framebuffer();
     display_sync_live_screen(video);
