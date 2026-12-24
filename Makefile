@@ -20,7 +20,6 @@ usb-image:
 	"$(MAKE)" -C $(SUBDIR) usb-image
 run:
 	"$(MAKE)" -C $(SUBDIR) all
-	@cd tools && python3 seed_music.py ../$(SUBDIR)/hdd.img
 	@$(QEMU_RUN) \
 		$(QEMU_DISPLAY) \
 		-drive file=$(SUBDIR)/smiggles.iso,media=cdrom,if=ide,bus=1,unit=0 \

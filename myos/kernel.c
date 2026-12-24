@@ -1,5 +1,8 @@
 #include "kernel.h"
 
+extern int install_boot_pngs(unsigned int mb_magic,
+                             unsigned int mb_info_addr);
+
 extern int fs_runtime_ensure_newfs(void);
 
 static void panic_clear_screen(char* video, unsigned char color) {
@@ -582,7 +585,10 @@ void kernel_main(unsigned int mb_magic, unsigned int mb_info_addr) {
     if (!fs_runtime_ensure_newfs()) {
         kernel_panic("Filesystem initialization failed", "newfs bootstrap failed");
     }
-
+    if (!install_boot_pngs(mb_magic, mb_info_addr)) {
+        print_string("Boot: warning: could not install PNG sample files",
+                     -1, video, &boot_cursor, COLOR_LIGHT_GRAY);
+    }
     print_string("Boot: validating filesystem state...", -1, video, &boot_cursor, COLOR_LIGHT_GRAY);
     fs_state_is_valid();
 

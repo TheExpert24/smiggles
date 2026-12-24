@@ -130,6 +130,20 @@ void display_draw_line(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint3
 
 void display_present_framebuffer(void) {
     if (!framebuffer) return;
+    if (framebuffer_bpp == 32 && red_position == 16 && red_mask == 8 &&
+        green_position == 8 && green_mask == 8 &&
+        blue_position == 0 && blue_mask == 8 &&
+        framebuffer_width <= 1024u && framebuffer_height <= 768u &&
+        framebuffer_pitch >= framebuffer_width * 4u) {
+        for (uint32_t y = 0; y < framebuffer_height; y++) {
+            uint32_t* destination =
+                (uint32_t*)(framebuffer + y * framebuffer_pitch);
+            const uint32_t* source = gui_backbuffer + y * 1024u;
+            for (uint32_t x = 0; x < framebuffer_width; x++)
+                destination[x] = source[x];
+        }
+        return;
+    }
     for (uint32_t y = 0; y < framebuffer_height; y++) {
         for (uint32_t x = 0; x < framebuffer_width; x++) {
             framebuffer_pixel(x, y, gui_backbuffer[y * 1024u + x]);

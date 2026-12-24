@@ -553,6 +553,7 @@ int disk_write_sector(unsigned int lba, const void* buffer);
 // ATA PIO disk driver
 int ata_read_sector(unsigned int lba, void* buffer);
 int ata_write_sector(unsigned int lba, const void* buffer);
+int ata_flush_cache(void);
 
 // PCI
 int pci_find_rtl8139(PciRtl8139Info* out_info);

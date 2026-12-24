@@ -11,6 +11,7 @@
 
 #define MULTIBOOT2_BOOTLOADER_MAGIC 0x36D76289u
 #define MB2_TAG_TYPE_END 0u
+#define MB2_TAG_TYPE_MODULE 3u
 #define MB2_TAG_TYPE_MMAP 6u
 
 #define MAX_TRACKED_FRAMES (1024u * 1024u)      // Covers up to 4 GiB
@@ -37,6 +38,14 @@ struct mb2_tag {
 struct mb2_info {
     uint32_t total_size;
     uint32_t reserved;
+} __attribute__((packed));
+
+struct mb2_tag_module {
+    uint32_t type;
+    uint32_t size;
+    uint32_t mod_start;
+    uint32_t mod_end;
+    char cmdline[1];
 } __attribute__((packed));
 
 struct mb2_tag_mmap {
@@ -471,6 +480,27 @@ static void init_frame_allocator(uint32_t mb_magic, uint32_t mb_info_addr) {
         }
     } else {
         clear_usable_range(FIRST_MANAGED_PHYS, tracked_memory_top);
+    }
+
+    if (mb_magic == MULTIBOOT2_BOOTLOADER_MAGIC && mb_info_addr != 0) {
+        const struct mb2_info* info =
+            (const struct mb2_info*)(uintptr_t)mb_info_addr;
+        const uint8_t* cursor = (const uint8_t*)info + 8;
+        const uint8_t* end = (const uint8_t*)info + info->total_size;
+        while (cursor + sizeof(struct mb2_tag) <= end) {
+            const struct mb2_tag* tag = (const struct mb2_tag*)cursor;
+            if (tag->size < sizeof(struct mb2_tag) ||
+                cursor + tag->size > end) break;
+            if (tag->type == MB2_TAG_TYPE_END) break;
+            if (tag->type == MB2_TAG_TYPE_MODULE &&
+                tag->size >= sizeof(struct mb2_tag_module)) {
+                const struct mb2_tag_module* module =
+                    (const struct mb2_tag_module*)tag;
+                if (module->mod_end > module->mod_start)
+                    reserve_range(module->mod_start, module->mod_end);
+            }
+            cursor += align_up_u32(tag->size, 8u);
+        }
     }
 
     // Keep BIOS area and low memory reserved permanently.

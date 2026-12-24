@@ -9,6 +9,19 @@ grub_efi_mod_dir="${GRUB_EFI_MOD_DIR:-}"
 mformat="${GRUB_MFORMAT:-mformat}"
 mmd="${GRUB_MMD:-mmd}"
 mcopy="${GRUB_MCOPY:-mcopy}"
+png_list="${4-test.png test2.png}"
+read -r -a png_names <<< "$png_list"
+
+for png in "${png_names[@]}"; do
+  if [[ ! "$png" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.png$ ]]; then
+    echo "Invalid PNG basename: $png" >&2
+    exit 1
+  fi
+  if [ ! -f "../tools/$png" ]; then
+    echo "PNG asset not found: ../tools/$png" >&2
+    exit 1
+  fi
+done
 
 if [ "$mformat" = "mformat" ] && [ -x "/c/msys64/mingw64/bin/mformat.exe" ]; then
   mformat="/c/msys64/mingw64/bin/mformat.exe"
@@ -62,9 +75,13 @@ trap 'rm -rf "$stage_dir"' EXIT
 
 mkdir -p "$stage_dir/EFI/BOOT" "$stage_dir/boot/grub/x86_64-efi"
 cp "$kernel" "$stage_dir/boot/kernel.elf"
+for png in "${png_names[@]}"; do
+  cp "../tools/$png" "$stage_dir/$png"
+done
 cp -a "$grub_efi_mod_dir/." "$stage_dir/boot/grub/x86_64-efi/"
 
-cat > "$stage_dir/boot/grub/grub.cfg" <<'EOF'
+{
+cat <<'EOF'
 set timeout=0
 set default=0
 set gfxmode=text
@@ -72,17 +89,26 @@ terminal_input console
 terminal_output console
 insmod multiboot2
 multiboot2 /boot/kernel.elf
-boot
 EOF
+for png in "${png_names[@]}"; do
+  printf 'module2 /%s smiggles-image:%s\n' "$png" "$png"
+done
+printf 'boot\n'
+} > "$stage_dir/boot/grub/grub.cfg"
 
-cat > "$stage_dir/early.cfg" <<'EOF'
+{
+cat <<'EOF'
 set gfxmode=1024x768
 set gfxpayload=keep
 terminal_output gfxterm
 search --file /boot/kernel.elf --set=root
 multiboot2 /boot/kernel.elf framebuffer
-boot
 EOF
+for png in "${png_names[@]}"; do
+  printf 'module2 /%s smiggles-image:%s\n' "$png" "$png"
+done
+printf 'boot\n'
+} > "$stage_dir/early.cfg"
 
 "$grub_mkimage" -O x86_64-efi \
   -d "$grub_efi_mod_dir" \

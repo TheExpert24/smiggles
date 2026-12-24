@@ -748,7 +748,10 @@ int vfs_rename(const char* old_path, const char* new_path) {
 
     VFS_Mount* mount = &vfs_mounts[old_mount];
     if (!mount->ops || my_strcmp(mount->mount_point, "/") != 0) return -3;
-    return inode_rename(old_normalized, new_normalized);
+    int result = inode_rename(old_normalized, new_normalized);
+    if (result < 0) return result;
+    if (disk_fs_flush() != 0) return -1;
+    return result;
 }
 
 static void vfs_fill_dirent(DirectoryEntry* de,
@@ -807,7 +810,10 @@ int vfs_mkdir(const char* path) {
 
     char relative_path[256];
     vfs_make_relative_path(normalized, mount->mount_point, relative_path);
-    return mount->ops->mkdir(relative_path);
+    int result = mount->ops->mkdir(relative_path);
+    if (result >= 0 && my_strcmp(mount->mount_point, "/") == 0 &&
+        disk_fs_flush() != 0) return -1;
+    return result;
 }
 
 int vfs_unlink(const char* path) {
@@ -824,7 +830,10 @@ int vfs_unlink(const char* path) {
 
     char relative_path[256];
     vfs_make_relative_path(normalized, mount->mount_point, relative_path);
-    return mount->ops->unlink(relative_path);
+    int result = mount->ops->unlink(relative_path);
+    if (result >= 0 && my_strcmp(mount->mount_point, "/") == 0 &&
+        disk_fs_flush() != 0) return -1;
+    return result;
 }
 
 int vfs_stat(const char* path, FInode* stat_out) {

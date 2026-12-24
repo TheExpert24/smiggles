@@ -1,5 +1,6 @@
 #include "kernel.h"
 #include "include/display.h"
+#include "include/png.h"
 #include "filesystem_new.h"
 
 #define GUI_GRAY 0xC0C0C0
@@ -38,6 +39,8 @@ typedef struct {
     char browser_path[256];
     int browser_selected;
     int browser_scroll;
+    char image_path[256];
+    char image_status[80];
 } GuiWindow;
 
 typedef struct {
@@ -56,6 +59,7 @@ typedef struct {
 
 static GuiDocument documents[GUI_MAX_WINDOWS];
 static GuiTerminal terminals[GUI_MAX_WINDOWS];
+static PngImage gui_images[GUI_MAX_WINDOWS];
 static char gui_wallpaper[GUI_WALLPAPER_CAPACITY];
 static int gui_wallpaper_length = 0;
 static char gui_browser_status[80];
@@ -325,9 +329,20 @@ static int gui_browser_is_text_file(const char* name) {
            (name[length - 1] == 't' || name[length - 1] == 'T');
 }
 
+static int gui_browser_is_png_file(const char* name) {
+    int length = 0;
+    while (name[length]) length++;
+    return length >= 4 && name[length - 4] == '.' &&
+           (name[length - 3] == 'p' || name[length - 3] == 'P') &&
+           (name[length - 2] == 'n' || name[length - 2] == 'N') &&
+           (name[length - 1] == 'g' || name[length - 1] == 'G');
+}
+
 static int gui_open_document_window(GuiWindow* windows, int* active,
                                     int* next_z, int screen_width,
                                     int screen_height, const char* filename);
+static int gui_open_image_window(GuiWindow* windows, int* active,
+                                 int* next_z, const char* filename);
 
 static int gui_browser_activate(char* path, int* selected, int* scroll,
                                 GuiWindow* windows, int* active, int* next_z,
@@ -352,6 +367,16 @@ static int gui_browser_activate(char* path, int* selected, int* scroll,
         *scroll = 0;
         gui_browser_reload(path);
         return 0;
+    }
+    if (gui_browser_is_png_file(entry->name)) {
+        if (!gui_open_image_window(windows, active, next_z,
+                                   target)) {
+            str_copy(gui_browser_status, "Could not open PNG image",
+                     sizeof(gui_browser_status));
+            return 0;
+        }
+        gui_browser_status[0] = '\0';
+        return 1;
     }
     if (!gui_browser_is_text_file(entry->name)) {
         str_copy(gui_browser_status, "Only .txt files open in Notepad",
@@ -567,6 +592,52 @@ static int gui_open_document_window(
 
     return 1;
 }
+
+static int gui_open_image_window(
+    GuiWindow* windows,
+    int* active,
+    int* next_z,
+    const char* filename
+) {
+    PngImage loaded;
+    if (!png_load(filename, &loaded)) return 0;
+
+    int slot = -1;
+    if (*active >= 0 && *active < GUI_MAX_WINDOWS &&
+        windows[*active].used && windows[*active].type == 4) {
+        slot = *active;
+    } else {
+        for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+            if (!windows[i].used) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot < 0) {
+        png_release(&loaded);
+        return 0;
+    }
+
+    if (!windows[slot].used) {
+        windows[slot].used = 1;
+        windows[slot].type = 4;
+        windows[slot].x = 100 + slot * 18;
+        windows[slot].y = 80 + slot * 18;
+        windows[slot].w = 480;
+        windows[slot].h = 360;
+        windows[slot].maximized = 0;
+    } else {
+        png_release(&gui_images[slot]);
+    }
+    gui_images[slot] = loaded;
+    str_copy(windows[slot].image_path, filename,
+             sizeof(windows[slot].image_path));
+    windows[slot].image_status[0] = '\0';
+    windows[slot].z = (*next_z)++;
+    *active = slot;
+    return 1;
+}
 static int gui_save_as_document(int index, const char* filename) {
     GuiDocument* doc = &documents[index];
 
@@ -694,7 +765,7 @@ static void gui_draw_applications_menu(int open) {
     int x = 220;
     int y = GUI_TOPBAR_HEIGHT;
     int w = 176;
-    int h = 88;
+    int h = 104;
 
     display_draw_rect(x, y, w, h, GUI_GRAY);
     gui_draw_beveled_rect(x, y, w, h, GUI_LIGHT, GUI_BLACK);
@@ -702,6 +773,7 @@ static void gui_draw_applications_menu(int open) {
     display_draw_text(x + 10, y + 9, "Notepad", GUI_BLACK);
     display_draw_text(x + 10, y + 33, "Terminal", GUI_BLACK);
     display_draw_text(x + 10, y + 57, "File Browser", GUI_BLACK);
+    display_draw_text(x + 10, y + 81, "Image Viewer", GUI_BLACK);
 }
 static void gui_draw_cursor(int x, int y) {
     for (int row = 0; row <= 11; row++) 
@@ -1043,6 +1115,82 @@ static void gui_draw_file_menu(int wx, int wy) {
     display_draw_rect(x + 5, y + 106, 102, 1, GUI_DARK);
 }
 
+static void gui_draw_image_file_menu(int wx, int wy) {
+    int x = wx + 9;
+    int y = wy + 42;
+    display_draw_rect(x, y, 112, 32, GUI_GRAY);
+    gui_draw_beveled_rect(x, y, 112, 32, GUI_LIGHT, GUI_BLACK);
+    display_draw_text(x + 10, y + 9, "Open...", GUI_BLACK);
+}
+
+static void gui_draw_image_view(int wx, int wy, int w, int h,
+                                uint32_t screen_width,
+                                uint32_t screen_height,
+                                const GuiWindow* window,
+                                const PngImage* image) {
+    gui_draw_window(wx, wy, w, h, screen_width, screen_height);
+
+    char title[96] = "Image Viewer";
+    int title_length = 12;
+    if (window->image_path[0]) {
+        int name_start = 0;
+        for (int i = 0; window->image_path[i]; i++)
+            if (window->image_path[i] == '/') name_start = i + 1;
+        const char* suffix = " - ";
+        for (int i = 0; suffix[i] && title_length < 80; i++)
+            title[title_length++] = suffix[i];
+        for (int i = name_start;
+             window->image_path[i] && title_length < 88; i++)
+            title[title_length++] = window->image_path[i];
+        title[title_length] = '\0';
+    }
+    display_draw_rect(wx + 6, wy + 3, w - 50, 18, GUI_BLUE);
+    display_draw_text(wx + 10, wy + 5, title, GUI_LIGHT);
+    display_draw_rect((uint32_t)(wx + 9), (uint32_t)(wy + 24),
+                      (uint32_t)(w - 18), 18u, GUI_GRAY);
+    display_draw_text((uint32_t)(wx + 16), (uint32_t)(wy + 26),
+                      "File", GUI_BLACK);
+
+    int view_x = wx + 10;
+    int view_y = wy + 44;
+    int view_w = w - 20;
+    int view_h = h - 54;
+    if (view_w <= 0 || view_h <= 0) return;
+    display_draw_rect((uint32_t)view_x, (uint32_t)view_y,
+                      (uint32_t)view_w, (uint32_t)view_h, GUI_LIGHT);
+
+    if (!image->pixels || image->width == 0 || image->height == 0) {
+        display_draw_text((uint32_t)(view_x + 12),
+                          (uint32_t)(view_y + 12),
+                          window->image_status[0]
+                              ? window->image_status
+                              : "",
+                          GUI_BLACK);
+        return;
+    }
+
+    uint32_t draw_w = (uint32_t)view_w;
+    uint32_t draw_h = (uint32_t)view_h;
+    if (image->width * draw_h > image->height * draw_w) {
+        draw_h = image->height * draw_w / image->width;
+    } else {
+        draw_w = image->width * draw_h / image->height;
+    }
+    if (draw_w == 0) draw_w = 1;
+    if (draw_h == 0) draw_h = 1;
+
+    uint32_t start_x = (uint32_t)(view_x + (view_w - (int)draw_w) / 2);
+    uint32_t start_y = (uint32_t)(view_y + (view_h - (int)draw_h) / 2);
+    for (uint32_t y = 0; y < draw_h; y++) {
+        uint32_t source_y = y * image->height / draw_h;
+        for (uint32_t x = 0; x < draw_w; x++) {
+            uint32_t source_x = x * image->width / draw_w;
+            display_draw_pixel(start_x + x, start_y + y,
+                               image->pixels[source_y * image->width +
+                                             source_x]);
+        }
+    }
+}
 
 static int gui_browser_rows(int height) {
     int rows = (height - GUI_BROWSER_BOTTOM_SPACE) /
@@ -1490,6 +1638,7 @@ void gui_run_test_window(void) {
 
     GuiWindow windows[GUI_MAX_WINDOWS];
     for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+        png_release(&gui_images[i]);
         windows[i].used = 0;
         documents[i].length = 0;
         documents[i].cursor = 0;
@@ -1499,6 +1648,8 @@ void gui_run_test_window(void) {
         windows[i].browser_path[0] = '\0';
         windows[i].browser_selected = -1;
         windows[i].browser_scroll = 0;
+        windows[i].image_path[0] = '\0';
+        windows[i].image_status[0] = '\0';
     }
     int active = 0;
     int next_z = 1;
@@ -1595,6 +1746,14 @@ void gui_run_test_window(void) {
                             gui_browser_entry_count,
                             windows[i].browser_selected,
                             windows[i].browser_scroll, 0, 0, "", 0, 0, 0);
+                    } else if (windows[i].type == 4) {
+                        gui_draw_image_view(
+                            windows[i].x, windows[i].y, windows[i].w,
+                            windows[i].h, screen_width, screen_height,
+                            &windows[i], &gui_images[i]);
+                        if (i == active && file_menu_open)
+                            gui_draw_image_file_menu(windows[i].x,
+                                                     windows[i].y);
                     }
                 }
             }
@@ -1966,11 +2125,15 @@ void gui_run_test_window(void) {
                 } else if (gui_rect_contains(mouse_x, mouse_y, 224, 10, 126, 28)) {
                     applications_menu_open = !applications_menu_open;
                     start_menu_open = 0;
-                } else if (applications_menu_open &&gui_rect_contains(mouse_x, mouse_y, 220, GUI_TOPBAR_HEIGHT, 176, 88)) {
-                    int app_type = mouse_y < GUI_TOPBAR_HEIGHT + 30 ? 1 :
-                                   mouse_y < GUI_TOPBAR_HEIGHT + 56 ? 2 : 3;
+                } else if (applications_menu_open &&
+                           gui_rect_contains(mouse_x, mouse_y, 220,
+                               GUI_TOPBAR_HEIGHT, 176, 104)) {
+                    int app_type = mouse_y < GUI_TOPBAR_HEIGHT + 28 ? 1 :
+                                   mouse_y < GUI_TOPBAR_HEIGHT + 52 ? 2 :
+                                   mouse_y < GUI_TOPBAR_HEIGHT + 76 ? 3 : 4;
                     for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
                         if (!windows[i].used) {
+                            file_menu_open = 0;
                             windows[i].used = 1;
                             windows[i].type = app_type;
                             windows[i].x = 100 + i * 18;
@@ -1990,11 +2153,14 @@ void gui_run_test_window(void) {
                                 terminals[i].input[0] = '\0';
                                 terminals[i].output_length = 0;
                                 terminals[i].output[0] = '\0';
-                            } else {
+                            } else if (app_type == 3) {
                                 str_copy(windows[i].browser_path, "/",
                                          sizeof(windows[i].browser_path));
                                 windows[i].browser_selected = -1;
                                 windows[i].browser_scroll = 0;
+                            } else {
+                                windows[i].image_path[0] = '\0';
+                                windows[i].image_status[0] = '\0';
                             }
                             active = i;
                             cursor_visible = 1;
@@ -2061,6 +2227,13 @@ void gui_run_test_window(void) {
                         int title_hit = gui_rect_contains(mouse_x, mouse_y,w->x, w->y, w->w, 22);
                         int file_button_hit = w->type == 1 && gui_rect_contains(mouse_x, mouse_y,w->x + 9, w->y + 24, 40, 18);
                         int file_dropdown_hit = w->type == 1 && file_menu_open &&gui_rect_contains(mouse_x, mouse_y,w->x + 9, w->y + 42, 112, 116);
+                        int image_file_button_hit = w->type == 4 &&
+                            gui_rect_contains(mouse_x, mouse_y, w->x + 9,
+                                              w->y + 24, 40, 18);
+                        int image_file_dropdown_hit = w->type == 4 &&
+                            file_menu_open &&
+                            gui_rect_contains(mouse_x, mouse_y, w->x + 9,
+                                              w->y + 42, 112, 32);
                         if (w->type == 3 && !close_hit && !max_hit &&
                             !resize_hit && !title_hit) {
                             int button_y = w->y + w->h - 30;
@@ -2105,6 +2278,16 @@ void gui_run_test_window(void) {
                                             screen_height);
                                 }
                             }
+                        } else if (image_file_dropdown_hit) {
+                            open_dialog = 1;
+                            picker_save_mode = 0;
+                            save_as_open = 0;
+                            str_copy(picker_path, "/", sizeof(picker_path));
+                            picker_selected = -1;
+                            picker_scroll = 0;
+                            gui_browser_cached_path[0] = '\0';
+                            gui_browser_status[0] = '\0';
+                            file_menu_open = 0;
                         } else if (file_dropdown_hit) {
                             int item_y = mouse_y - (w->y + 42);
                             if (item_y < 24) {
@@ -2184,11 +2367,15 @@ void gui_run_test_window(void) {
                         file_menu_open = 0;
                         } else if (file_button_hit) {
                             file_menu_open = !file_menu_open;
+                        } else if (image_file_button_hit) {
+                            file_menu_open = !file_menu_open;
                         } else if (file_menu_open) {
                             file_menu_open = 0;
                         }
-                        else if (close_hit)
+                        else if (close_hit) {
+                            if (w->type == 4) png_release(&gui_images[active]);
                             w->used = 0;
+                        }
                         else if (max_hit) {
                             if (w->maximized) {
                                 w->x = w->restore_x;
@@ -2533,6 +2720,8 @@ void gui_run_test_window(void) {
         }
     asm volatile("hlt");
     }
+    for (int i = 0; i < GUI_MAX_WINDOWS; i++)
+        png_release(&gui_images[i]);
     display_clear_framebuffer();
     display_flush_framebuffer();
     display_sync_live_screen(video);

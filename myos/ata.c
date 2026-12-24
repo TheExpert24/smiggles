@@ -19,6 +19,8 @@ static void io_wait() {
     for (volatile int i = 0; i < 1000; i++); // crude delay
 }
 
+static int ata_write_pending = 0;
+
 // Wait until BSY clears; return 0 on success, negative on timeout/error.
 static int ata_wait_busy(void) {
     for (unsigned int i = 0; i < ATA_POLL_TIMEOUT; i++) {
@@ -83,9 +85,17 @@ int ata_write_sector(unsigned int lba, const void* buffer) {
         outw(ATA_PRIMARY_IO, data);
     }
 
+    ata_write_pending = 1;
+    io_wait();
+    return 0;
+}
+
+int ata_flush_cache(void) {
+    if (!ata_write_pending) return 0;
+    if (ata_wait_busy() != 0) return -1;
     outb(ATA_PRIMARY_IO + 7, 0xE7); // FLUSH CACHE
     if (ata_wait_busy() != 0) return -1;
-
+    ata_write_pending = 0;
     io_wait();
     return 0;
 }

@@ -392,6 +392,9 @@ uint32_t inode_get_block(FInode* inode, uint32_t file_block_idx) {
     // Single indirect block
     file_block_idx -= 12;
     if (file_block_idx < 1024) {  // 1024 entries per block
+        if (inode->indirect_block == 0) {
+            return 0;
+        }
         unsigned char indirect_buf[FS_BLOCK_SIZE];
         if (disk_read_block(inode->indirect_block, indirect_buf) != 0) {
             return (uint32_t)-1;
@@ -578,6 +581,10 @@ int disk_fs_flush(void) {
             ret = -1;
         }
         bitmap_dirty = 0;
+    }
+
+    if (ata_flush_cache() != 0) {
+        ret = -1;
     }
     
     return ret;
