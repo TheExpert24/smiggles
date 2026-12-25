@@ -87,7 +87,7 @@ int udp_send_datagram(const uint8_t target_ip[4], uint16_t src_port, uint16_t ds
     uint8_t* udp;
     uint8_t local_ip[4];
     uint8_t subnet_mask[4] = {255, 255, 255, 0};
-    uint8_t gateway_ip[4] = {10, 0, 0, 1};
+    uint8_t gateway_ip[4] = {10, 0, 2, 2};
     uint8_t route_ip[4];
     uint8_t dst_mac[6];
     Rtl8139Status status;

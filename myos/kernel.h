@@ -516,8 +516,12 @@ void display_end_terminal_output(void);
 void sb16_init(void);
 int vfs_mount_audio_device(void);
 void sb16_set_sample_rate(uint32_t rate);
-
-
+int tcp_connect(const uint8_t remote_ip[4], uint16_t remote_port, uint16_t local_port);
+int tcp_close_client(uint16_t local_port);
+int tcp_send(uint16_t local_port, const uint8_t* payload, int payload_len);
+int tcp_recv(uint16_t local_port, uint8_t* output, int max_length, int* out_length);
+int sock_open_tcp(void);
+int sock_connect(int fd, const uint8_t target_ip[4], uint16_t target_port);
 
 // Editor
 void nano_editor(const char* filename, char* video, int* cursor);
@@ -616,7 +620,8 @@ int sock_recvfrom(int fd, uint8_t src_ip_out[4], uint16_t* src_port_out, uint8_t
 int sock_close(int fd);
 int sock_get_count(void);
 int sock_get_info(int index, SocketInfo* out_info);
-
+int sock_send(int fd, const uint8_t* payload, int payload_len);
+int sock_recv(int fd, uint8_t* output, int max_length, int* out_length);
 // TCP (handshake milestone)
 int tcp_poll_once(void);
 int tcp_process_frame(const uint8_t* frame, int length);

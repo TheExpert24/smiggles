@@ -137,11 +137,22 @@ void pci_scan_and_print(char* video, int* cursor) {
         print_string("PCI: RTL8139 not found", -1, video, cursor, COLOR_YELLOW);
         return;
     }
-
+    unsigned int bar0 = pci_config_read32(info.bus, info.slot, info.function, 0x10);
+    unsigned int bar1 = pci_config_read32(info.bus, info.slot, info.function, 0x14);
+    char debug_line[64];
+    char tmp[16];
+    debug_line[0] = 0;
+    str_concat(debug_line, "PCI BAR0=");
+    append_u32_hex(tmp, bar0);
+    str_concat(debug_line, tmp);
+    print_string(debug_line, -1, video, cursor, COLOR_LIGHT_GRAY);
+    debug_line[0] = 0;
+    str_concat(debug_line, "PCI BAR1=");
+    append_u32_hex(tmp, bar1);
+    str_concat(debug_line, tmp);
+    print_string(debug_line, -1, video, cursor, COLOR_LIGHT_GRAY);
     line[0] = 0;
     str_concat(line, "PCI: RTL8139 b");
-
-    char tmp[16];
     append_u8_dec(tmp, info.bus);
     str_concat(line, tmp);
 

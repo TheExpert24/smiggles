@@ -8,7 +8,7 @@
 #define ARP_OP_REQUEST 0x0001u
 #define ARP_OP_REPLY   0x0002u
 
-static uint8_t arp_local_ip[4] = {10, 0, 0, 155};
+static uint8_t arp_local_ip[4] = {10, 0, 2, 15};
 static uint8_t arp_local_ip_set = 1;
 
 static uint8_t arp_cache_valid[ARP_CACHE_SIZE];

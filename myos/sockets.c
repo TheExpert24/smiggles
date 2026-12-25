@@ -2,7 +2,7 @@
 
 #define SOCK_MAX 8
 #define SOCK_EPHEMERAL_BASE 49152
-
+#define SOCK_TYPE_TCP 2
 typedef struct {
     int in_use;
     int type;
@@ -51,7 +51,38 @@ int sock_open_udp(void) {
     }
     return -1;
 }
+int sock_open_tcp(void) {
+    for (int i = 0; i < SOCK_MAX; i++) {
+        if (!sock_table[i].in_use) {
+            sock_table[i].in_use = 1;
+            sock_table[i].type = SOCK_TYPE_TCP;
+            sock_table[i].local_port = sock_allocate_ephemeral_port();
+            return i;
+        }
+    }
 
+    return -1;
+}
+int sock_connect(int fd, const uint8_t target_ip[4], uint16_t target_port) {
+    if (!sock_valid_fd(fd)) return -1;
+    if (sock_table[fd].type != SOCK_TYPE_TCP) return -2;
+    if (!target_ip || target_port == 0) return -3;
+
+    return tcp_connect(target_ip, target_port, sock_table[fd].local_port);
+}
+int sock_send(int fd, const uint8_t* payload, int payload_len) {
+    if (!sock_valid_fd(fd)) return -1;
+    if (sock_table[fd].type != SOCK_TYPE_TCP) return -2;
+
+    return tcp_send(sock_table[fd].local_port, payload, payload_len);
+}
+
+int sock_recv(int fd, uint8_t* output, int max_length, int* out_length) {
+    if (!sock_valid_fd(fd)) return -1;
+    if (sock_table[fd].type != SOCK_TYPE_TCP) return -2;
+
+    return tcp_recv(sock_table[fd].local_port, output, max_length, out_length);
+}
 int sock_bind(int fd, uint16_t local_port) {
     if (!sock_valid_fd(fd)) return -1;
     if (sock_table[fd].type != SOCK_TYPE_UDP) return -2;
@@ -99,16 +130,21 @@ int sock_recvfrom(int fd, uint8_t src_ip_out[4], uint16_t* src_port_out, uint8_t
 
     return 0;
 }
-
 int sock_close(int fd) {
     if (!sock_valid_fd(fd)) return -1;
-    udp_discard_for_port(sock_table[fd].local_port);
+
+    if (sock_table[fd].type == SOCK_TYPE_UDP) {
+        udp_discard_for_port(sock_table[fd].local_port);
+    } else if (sock_table[fd].type == SOCK_TYPE_TCP) {
+        tcp_close_client(sock_table[fd].local_port);
+    }
+
     sock_table[fd].in_use = 0;
     sock_table[fd].type = 0;
     sock_table[fd].local_port = 0;
+
     return 1;
 }
-
 int sock_get_count(void) {
     int count = 0;
     for (int i = 0; i < SOCK_MAX; i++) {

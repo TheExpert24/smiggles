@@ -5289,6 +5289,60 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
             str_concat(line, value);
             print_string(line, -1, video, cursor, COLOR_LIGHT_RED);
         }
+    } else if (cmd[0] == 't' && cmd[1] == 'c' && cmd[2] == 'p' && cmd[3] == ' ' && cmd[4] == 'c' && cmd[5] == 'o' && cmd[6] == 'n' && cmd[7] == 'n' && cmd[8] == 'e' && cmd[9] == 'c' && cmd[10] == 't' && cmd[11] == ' ') {
+        uint8_t ip[4];
+        char ip_buf[20];
+        char port_buf[16];
+        const char* p = cmd + 12;
+        int i = 0;
+        int j = 0;
+        int port = 0;
+        int fd;
+        int r;
+
+        while (*p == ' ') p++;
+        while (*p && *p != ' ' && i < (int)sizeof(ip_buf) - 1) ip_buf[i++] = *p++;
+        ip_buf[i] = 0;
+
+        while (*p == ' ') p++;
+        while (*p && *p != ' ' && j < (int)sizeof(port_buf) - 1) port_buf[j++] = *p++;
+        port_buf[j] = 0;
+
+        while (*p == ' ') p++;
+
+        if (!parse_ipv4_text(ip_buf, ip) ||
+            !parse_nonneg_int(port_buf, &port) ||
+            port < 1 || port > 65535 || *p != 0) {
+            print_string("Usage: tcp connect <ip> <port>", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        fd = sock_open_tcp();
+
+        if (fd < 0) {
+            print_string("TCP: socket open failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        print_string("TCP: connecting...", -1, video, cursor, COLOR_YELLOW);
+
+            r = sock_connect(fd, ip, (uint16_t)port);
+
+        if (r > 0) {
+            char line[64];
+            char value[24];
+            line[0] = 0;
+            str_concat(line, "TCP: connected, socket fd=");
+            int_to_str(fd, value);
+            str_concat(line, value);
+            print_string(line, -1, video, cursor, COLOR_LIGHT_GREEN);
+        } else if (r == 0) {
+            print_string("TCP: connection timed out", -1, video, cursor, COLOR_YELLOW);
+            sock_close(fd);
+        } else {
+            print_string("TCP: connection failed", -1, video, cursor, COLOR_LIGHT_RED);
+            sock_close(fd);
+        }
     } else if (mini_strcmp(cmd, "tcp listen") == 0 || mini_strcmp(cmd, "tcp listen show") == 0) {
         uint16_t port = 0;
         if (tcp_get_listen_port(&port)) {
@@ -5376,8 +5430,10 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
             TCPConnInfo info;
             const char* state = "UNK";
             if (!tcp_get_conn_info(i, &info)) continue;
-            if (info.state == 1) state = "SYN_RCVD";
-            else if (info.state == 2) state = "ESTABLISHED";
+            if (info.state == 1) state = "syn_received";
+            else if (info.state == 2) state = "established";
+            else if (info.state == 3) state = "syn_sent";
+            else if (info.state == 4) state = "syn_failed";
 
             line[0] = 0;
             int_to_str(info.src_ip[0], value); str_concat(line, value); str_concat(line, ".");
@@ -5411,6 +5467,62 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         str_concat(line, "SOCK: opened fd=");
         int_to_str(fd, value); str_concat(line, value);
         print_string(line, -1, video, cursor, COLOR_LIGHT_GREEN);
+        } else if (mini_strcmp(cmd, "sock open tcp") == 0) {
+        int fd = sock_open_tcp();
+        char line[64];
+        char value[24];
+
+        if (fd < 0) {
+            print_string("SOCK: open failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        line[0] = 0;
+        str_concat(line, "SOCK: opened TCP fd=");
+        int_to_str(fd, value);
+        str_concat(line, value);
+        print_string(line, -1, video, cursor, COLOR_LIGHT_GREEN);
+        } else if (cmd[0] == 's' && cmd[1] == 'o' && cmd[2] == 'c' && cmd[3] == 'k' && cmd[4] == ' ' && cmd[5] == 'c' && cmd[6] == 'o' && cmd[7] == 'n' && cmd[8] == 'n' && cmd[9] == 'e' && cmd[10] == 'c' && cmd[11] == 't' && cmd[12] == ' ') {
+        int fd = 0;
+        int port = 0;
+        uint8_t ip[4];
+        char fd_buf[16];
+        char ip_buf[20];
+        char port_buf[16];
+        const char* p = cmd + 13;
+        int i = 0;
+        int j = 0;
+        int k = 0;
+        int r;
+
+        while (*p == ' ') p++;
+        while (*p && *p != ' ' && i < 15) fd_buf[i++] = *p++;
+        fd_buf[i] = 0;
+
+        while (*p == ' ') p++;
+        while (*p && *p != ' ' && j < 19) ip_buf[j++] = *p++;
+        ip_buf[j] = 0;
+
+        while (*p == ' ') p++;
+        while (*p && *p != ' ' && k < 15) port_buf[k++] = *p++;
+        port_buf[k] = 0;
+
+        while (*p == ' ') p++;
+
+        if (!parse_nonneg_int(fd_buf, &fd) ||
+            !parse_ipv4_text(ip_buf, ip) ||
+            !parse_nonneg_int(port_buf, &port) ||
+            port < 1 || port > 65535 || *p) {
+            print_string("Usage: sock connect <fd> <ip> <port>", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        print_string("TCP: connecting...", -1, video, cursor, COLOR_YELLOW);
+        r = sock_connect(fd, ip, (uint16_t)port);
+
+        if (r > 0) print_string("TCP: connected", -1, video, cursor, COLOR_LIGHT_GREEN);
+        else if (r == 0) print_string("TCP: timed out", -1, video, cursor, COLOR_YELLOW);
+        else print_string("TCP: connection failed", -1, video, cursor, COLOR_LIGHT_RED);
     } else if (cmd[0] == 's' && cmd[1] == 'o' && cmd[2] == 'c' && cmd[3] == 'k' && cmd[4] == ' ' && cmd[5] == 'b' && cmd[6] == 'i' && cmd[7] == 'n' && cmd[8] == 'd' && cmd[9] == ' ') {
         int fd = 0;
         int port = 0;
@@ -5436,6 +5548,37 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         r = sock_bind(fd, (uint16_t)port);
         if (r > 0) print_string("SOCK: bind ok", -1, video, cursor, COLOR_LIGHT_GREEN);
         else print_string("SOCK: bind failed", -1, video, cursor, COLOR_LIGHT_RED);
+        } else if (cmd[0] == 's' && cmd[1] == 'o' && cmd[2] == 'c' && cmd[3] == 'k' && cmd[4] == ' ' && cmd[5] == 's' && cmd[6] == 'e' && cmd[7] == 'n' && cmd[8] == 'd' && cmd[9] == 't' && cmd[10] == 'c' && cmd[11] == 'p' && cmd[12] == ' ') {
+        int fd = 0;
+        char fd_buf[16];
+        const char* p = cmd + 13;
+        int i = 0;
+
+        while (*p == ' ') p++;
+        while (*p && *p != ' ' && i < 15) fd_buf[i++] = *p++;
+        fd_buf[i] = 0;
+
+        while (*p == ' ') p++;
+
+        if (!parse_nonneg_int(fd_buf, &fd) || !*p) {
+            print_string("Usage: sock sendtcp <fd> <text>", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        int r = sock_send(fd, (const uint8_t*)p, str_len(p));
+
+        if (r > 0) {
+            char line[64];
+            char value[24];
+            line[0] = 0;
+            str_concat(line, "TCP: sent ");
+            int_to_str(r, value);
+            str_concat(line, value);
+            str_concat(line, " bytes");
+            print_string(line, -1, video, cursor, COLOR_LIGHT_GREEN);
+        } else {
+            print_string("TCP: send failed", -1, video, cursor, COLOR_LIGHT_RED);
+        }
     } else if (cmd[0] == 's' && cmd[1] == 'o' && cmd[2] == 'c' && cmd[3] == 'k' && cmd[4] == ' ' && cmd[5] == 's' && cmd[6] == 'e' && cmd[7] == 'n' && cmd[8] == 'd' && cmd[9] == ' ') {
         int fd = 0;
         int port = 0;
@@ -5474,6 +5617,36 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         if (r > 0) print_string("SOCK: send ok", -1, video, cursor, COLOR_LIGHT_GREEN);
         else if (r == -4) print_string("SOCK: target MAC unknown (run arp whohas first)", -1, video, cursor, COLOR_YELLOW);
         else print_string("SOCK: send failed", -1, video, cursor, COLOR_LIGHT_RED);
+        } else if (cmd[0] == 's' && cmd[1] == 'o' && cmd[2] == 'c' && cmd[3] == 'k' && cmd[4] == ' ' && cmd[5] == 'r' && cmd[6] == 'e' && cmd[7] == 'c' && cmd[8] == 'v' && cmd[9] == 't' && cmd[10] == 'c' && cmd[11] == 'p' && cmd[12] == ' ') {
+        int fd = 0;
+        int payload_len = 0;
+        uint8_t payload[513];
+
+        if (!parse_nonneg_int(cmd + 13, &fd)) {
+            print_string("Usage: sock recvtcp <fd>", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        int r = sock_recv(fd, payload, 512, &payload_len);
+
+        if (r == 0) {
+            print_string("TCP: no data received", -1, video, cursor, COLOR_YELLOW);
+            return;
+        }
+
+        if (r < 0) {
+            print_string("TCP: receive failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        payload[payload_len] = 0;
+
+        for (int n = 0; n < payload_len; n++) {
+            if (payload[n] < 32 || payload[n] > 126) payload[n] = '.';
+        }
+
+        print_string("TCP: received:", -1, video, cursor, COLOR_LIGHT_GREEN);
+        print_string((const char*)payload, payload_len, video, cursor, COLOR_LIGHT_GRAY);
     } else if (cmd[0] == 's' && cmd[1] == 'o' && cmd[2] == 'c' && cmd[3] == 'k' && cmd[4] == ' ' && cmd[5] == 'r' && cmd[6] == 'e' && cmd[7] == 'c' && cmd[8] == 'v' && cmd[9] == ' ') {
         int fd = 0;
         int r;
@@ -5915,6 +6088,7 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
             "ping <a.b.c.d> - ICMP echo\n"
             "net pump <count> - poll network stack\n"
             "tcp listen <port>|off|show - TCP listener\n"
+            "tcp connect <ip> <port> - outbound TCP connection test\n"
             "tcp stats - TCP counters\n"
             "nettest - networking subsystem smoke checks\n"
             "sock open udp|bind|send|recv|close|list - UDP socket tools\n"

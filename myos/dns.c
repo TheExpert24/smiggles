@@ -122,7 +122,7 @@ int dns_parse_response(const uint8_t* payload, int payload_len, uint16_t expecte
     return -9;
 }
 int resolve_domain_example(const char* target_domain, uint8_t* out_ip) {
-    uint8_t dns_server[4] = {10, 0, 0, 1}; 
+    uint8_t dns_server[4] = {10, 0, 2, 3}; 
     uint16_t q_id = 0xAA55;
     uint8_t rx_buffer[512];
     uint8_t src_ip[4];
