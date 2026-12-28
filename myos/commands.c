@@ -6086,6 +6086,69 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         }
     } else if (mini_strcmp(cmd, "tcp") == 0) {
         print_string("TCP usage: tcp listen|poll|stats|conns", -1, video, cursor, COLOR_YELLOW);
+    } else if (cmd[0] == 'h' && cmd[1] == 't' && cmd[2] == 't' &&cmd[3] == 'p' && cmd[4] == ' ' &&cmd[5] == 'g' && cmd[6] == 'e' && cmd[7] == 't' &&cmd[8] == ' ') {
+        uint8_t ip[4];
+        char ip_buf[20];
+        char path[128];
+        char response[8192];
+        const char* p = cmd + 9;
+        int i = 0;
+        int body_length = 0;
+        int status = 0;
+        int r;
+
+        while (*p == ' ') p++;
+
+        while (*p && *p != ' ' && i < 19)
+            ip_buf[i++] = *p++;
+        ip_buf[i] = 0;
+
+        while (*p == ' ') p++;
+
+        i = 0;
+        while (*p && i < (int)sizeof(path) - 1)
+            path[i++] = *p++;
+        path[i] = 0;
+
+        if (!parse_ipv4_text(ip_buf, ip) ||
+            path[0] != '/' || path[0] == 0) {
+            print_string("Usage: http get <IPv4> <path>", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        print_string("HTTP: connecting...", -1, video, cursor, COLOR_YELLOW);
+
+        r = http_get(ip, path, response, sizeof(response),&body_length, &status);
+
+        if (r < 0) {
+            char line[64];
+            char value[24];
+
+            line[0] = 0;
+            str_concat(line, "HTTP: request failed code=");
+            int_to_str(r, value);
+            str_concat(line, value);
+
+            print_string(line, -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        {
+            char line[64];
+            char value[24];
+
+            line[0] = 0;
+            str_concat(line, "HTTP status: ");
+            int_to_str(status, value);
+            str_concat(line, value);
+
+            print_string(line, -1, video, cursor, COLOR_LIGHT_GREEN);
+        }
+
+        if (body_length > 0)
+            print_string(response, body_length, video, cursor,COLOR_LIGHT_GRAY);
+        else
+            print_string("HTTP: empty response body", -1,video, cursor, COLOR_YELLOW);
     } else if (mini_strcmp(cmd, "sock open udp") == 0) {
         int fd = sock_open_udp();
         char line[64];

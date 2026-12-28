@@ -632,8 +632,6 @@ typedef struct {
 } SocketInfo;
 
 #define SOCK_TYPE_UDP 1
-
-// Minimal sockets API 
 int sock_open_udp(void);
 int sock_bind(int fd, uint16_t local_port);
 int sock_sendto(int fd, const uint8_t target_ip[4], uint16_t target_port, const uint8_t* payload, int payload_len);
@@ -643,6 +641,8 @@ int sock_get_count(void);
 int sock_get_info(int index, SocketInfo* out_info);
 int sock_send(int fd, const uint8_t* payload, int payload_len);
 int sock_recv(int fd, uint8_t* output, int max_length, int* out_length);
+//HTTP
+int http_get(const uint8_t ip[4], const char* path,char* output, int capacity,int* out_length, int* status_code);
 // TCP
 int tcp_poll_once(void);
 int tcp_process_frame(const uint8_t* frame, int length);

@@ -10,7 +10,20 @@ else
 	AUDIODEV := pipewire
 	QEMU_RUN := "$(QEMU)"
 	QEMU_DISPLAY := -display sdl
-	NETDEV := -netdev user,id=net0
+	comma := ,
+	HOST_HTTP_PORT ?=
+	ifeq ($(OS),Windows_NT)
+        QEMU := C:\Program Files\qemu\qemu-system-i386.exe
+        AUDIODEV := dsound
+        QEMU_RUN := "$(QEMU)"
+        QEMU_DISPLAY := -display sdl
+	else
+        QEMU := /usr/bin/qemu-system-i386
+        AUDIODEV := pipewire
+        QEMU_RUN := "$(QEMU)"
+        QEMU_DISPLAY := -display sdl
+	endif
+	NETDEV := -netdev user,id=net0$(if $(HOST_HTTP_PORT),$(comma)hostfwd=tcp::$(HOST_HTTP_PORT)-:80)
 endif
 
 .PHONY: all run clean
