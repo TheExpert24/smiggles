@@ -33,8 +33,7 @@ static uint16_t sock_allocate_ephemeral_port(void) {
                 break;
             }
         }
-
-        if (!in_use) return candidate;
+        if (!in_use && !tcp_local_port_in_use(candidate)) return candidate;
     }
 
     return SOCK_EPHEMERAL_BASE;
@@ -131,12 +130,15 @@ int sock_recvfrom(int fd, uint8_t src_ip_out[4], uint16_t* src_port_out, uint8_t
     return 0;
 }
 int sock_close(int fd) {
+    int result;
+
     if (!sock_valid_fd(fd)) return -1;
 
     if (sock_table[fd].type == SOCK_TYPE_UDP) {
         udp_discard_for_port(sock_table[fd].local_port);
     } else if (sock_table[fd].type == SOCK_TYPE_TCP) {
-        tcp_close_client(sock_table[fd].local_port);
+        result = tcp_close_client(sock_table[fd].local_port);
+        if (result <= 0) return result;
     }
 
     sock_table[fd].in_use = 0;

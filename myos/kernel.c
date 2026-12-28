@@ -632,6 +632,11 @@ void kernel_main(unsigned int mb_magic, unsigned int mb_info_addr) {
 
     print_string("Boot: initializing network...", -1, video, &boot_cursor, COLOR_LIGHT_CYAN);
     rtl8139_init();
+    
+    if (virtio_rng_init() == 0) 
+        print_string("VirtIO RNG initialized.", -1, video,&boot_cursor, COLOR_LIGHT_GREEN);
+    else 
+        print_string("VirtIO RNG unavailable.", -1, video,&boot_cursor, COLOR_LIGHT_RED);
 
     print_string("Boot: preparing shell...", -1, video, &boot_cursor, COLOR_LIGHT_CYAN);
 

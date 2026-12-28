@@ -90,7 +90,58 @@ int pci_find_rtl8139(PciRtl8139Info* out_info) {
 
     return 0;
 }
+int pci_find_virtio_rng(PciVirtioRngInfo* out_info) {
+    if (!out_info) return 0;
 
+    out_info->found = 0;
+    out_info->bus = 0;
+    out_info->slot = 0;
+    out_info->function = 0;
+    out_info->vendor_id = 0;
+    out_info->device_id = 0;
+    out_info->io_base = 0;
+    out_info->irq_line = 0;
+
+    for (uint16_t bus = 0; bus < 256; bus++) {
+        for (uint8_t slot = 0; slot < 32; slot++) {
+            uint16_t vendor0 = pci_vendor_id((uint8_t)bus, slot, 0);
+            if (vendor0 == PCI_INVALID_VENDOR) continue;
+
+            uint8_t max_functions = 1;
+            if (pci_header_type((uint8_t)bus, slot, 0) & 0x80) {
+                max_functions = 8;
+            }
+
+            for (uint8_t function = 0; function < max_functions; function++) {
+                uint16_t vendor = pci_vendor_id((uint8_t)bus, slot, function);
+                if (vendor != 0x1AF4u) continue;
+
+                uint16_t device = pci_device_id((uint8_t)bus, slot, function);
+                if (device != 0x1005u) continue;
+
+                uint32_t bar0 = pci_config_read32(
+                    (uint8_t)bus, slot, function, 0x10
+                );
+                uint32_t irq = pci_config_read32(
+                    (uint8_t)bus, slot, function, 0x3C
+                );
+
+                out_info->found = 1;
+                out_info->bus = (uint8_t)bus;
+                out_info->slot = slot;
+                out_info->function = function;
+                out_info->vendor_id = vendor;
+                out_info->device_id = device;
+                out_info->io_base = (bar0 & 1u) ? (bar0 & ~3u) : 0;
+                out_info->irq_line = (uint8_t)(irq & 0xFFu);
+
+                return 1;
+            }
+        }
+    }
+
+    return 0;
+}
 int pci_enable_device_io_busmaster(uint8_t bus, uint8_t slot, uint8_t function) {
     uint32_t command_reg = pci_config_read32(bus, slot, function, 0x04);
     uint32_t updated = command_reg | 0x00000005u;

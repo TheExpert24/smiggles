@@ -277,7 +277,16 @@ typedef struct {
     uint32_t io_base;
     uint8_t irq_line;
 } PciRtl8139Info;
-
+typedef struct {
+    int found;
+    uint8_t bus;
+    uint8_t slot;
+    uint8_t function;
+    uint16_t vendor_id;
+    uint16_t device_id;
+    uint32_t io_base;
+    uint8_t irq_line;
+} PciVirtioRngInfo;
 typedef struct {
     int present;
     int initialized;
@@ -337,6 +346,10 @@ typedef struct {
     uint32_t established;
     uint32_t ack_sent;
     uint32_t rst_seen;
+    uint32_t syn_retransmitted;
+    uint32_t rx_bytes;
+    uint32_t rx_rejected;
+    uint32_t window_updates;
 } TCPStats;
 
 typedef struct {
@@ -523,6 +536,7 @@ int tcp_recv(uint16_t local_port, uint8_t* output, int max_length, int* out_leng
 int sock_open_tcp(void);
 int sock_connect(int fd, const uint8_t target_ip[4], uint16_t target_port);
 
+
 // Editor
 void nano_editor(const char* filename, char* video, int* cursor);
 
@@ -560,6 +574,7 @@ int ata_write_sector(unsigned int lba, const void* buffer);
 int ata_flush_cache(void);
 
 // PCI
+int pci_find_virtio_rng(PciVirtioRngInfo* out_info);
 int pci_find_rtl8139(PciRtl8139Info* out_info);
 int pci_enable_device_io_busmaster(uint8_t bus, uint8_t slot, uint8_t function);
 void pci_scan_and_print(char* video, int* cursor);
@@ -570,6 +585,11 @@ int rtl8139_get_status(Rtl8139Status* out_status);
 int rtl8139_send_frame(const uint8_t* frame, int length);
 int rtl8139_poll_receive(uint8_t* frame_out, int max_length, int* out_length);
 void rtl8139_print_status(char* video, int* cursor);
+
+//virtio rng
+int virtio_rng_init(void);
+int virtio_rng_read(uint8_t* output, uint32_t length);
+int virtio_rng_is_ready(void);
 
 // ARP
 #define ARP_CACHE_SIZE 8
@@ -584,6 +604,7 @@ int arp_lookup_mac(const uint8_t ip[4], uint8_t mac_out[6]);
 
 // IPv4
 int ipv4_poll_once(void);
+int ipv4_validate_frame(const uint8_t* frame, int length);
 int ipv4_get_stats(IPv4Stats* out_stats);
 
 // ICMP
@@ -612,7 +633,7 @@ typedef struct {
 
 #define SOCK_TYPE_UDP 1
 
-// Minimal sockets API (UDP milestone)
+// Minimal sockets API 
 int sock_open_udp(void);
 int sock_bind(int fd, uint16_t local_port);
 int sock_sendto(int fd, const uint8_t target_ip[4], uint16_t target_port, const uint8_t* payload, int payload_len);
@@ -622,7 +643,7 @@ int sock_get_count(void);
 int sock_get_info(int index, SocketInfo* out_info);
 int sock_send(int fd, const uint8_t* payload, int payload_len);
 int sock_recv(int fd, uint8_t* output, int max_length, int* out_length);
-// TCP (handshake milestone)
+// TCP
 int tcp_poll_once(void);
 int tcp_process_frame(const uint8_t* frame, int length);
 int tcp_set_listen_port(uint16_t port);
@@ -631,7 +652,7 @@ int tcp_get_listen_port(uint16_t* out_port);
 int tcp_get_stats(TCPStats* out_stats);
 int tcp_get_conn_count(void);
 int tcp_get_conn_info(int index, TCPConnInfo* out_info);
-
+int tcp_local_port_in_use(uint16_t local_port);
 // Unified network dispatcher
 int net_poll_once(void);
 

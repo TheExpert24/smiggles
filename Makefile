@@ -28,6 +28,8 @@ run:
 		-serial stdio \
 		$(NETDEV) \
 		-device rtl8139,netdev=net0 \
+		-object rng-random,id=rng0,filename=/dev/urandom \
+		-device virtio-rng-pci,disable-modern=on,rng=rng0 \
 		-audiodev $(AUDIODEV),id=snd0 \
 		-device sb16,audiodev=snd0 \
 		-machine pcspk-audiodev=snd0

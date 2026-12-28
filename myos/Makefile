@@ -54,8 +54,8 @@ C_SOURCES = \
 	display.c gui.c png.c boot_assets.c calculator.c basic.c editor.c commands.c clipboard.c \
 	diskio.c ramdisk.c ata.c process.c syscall.c protection.c \
 	elf_load.c \
-	pci.c rtl8139.c arp.c ipv4.c icmp.c udp.c net.c \
-	tcp.c sockets.c hash.c logger.c sb16_vfs.c player.c dns.c
+	pci.c virtio_rng.c rtl8139.c arp.c ipv4.c icmp.c udp.c net.c \
+	tcp.c sockets.c hash.c sha256.c hmac.c hkdf.c aes_gcm.c tls13.c tweetnacl_x25519.c x25519.c logger.c sb16_vfs.c player.c dns.c
 
 
 ASM_SOURCES = kernel_entry.asm

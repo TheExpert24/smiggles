@@ -1,6 +1,12 @@
 #include "kernel.h"
 #include "include/display.h"
 #include <stddef.h>
+#include "sha256.h"
+#include "hmac.h"
+#include "hkdf.h"
+#include "x25519.h"
+#include "aes_gcm.h"
+#include "tls13.h"
 
 int fs_runtime_ensure_newfs(void);
 
@@ -4632,7 +4638,610 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
     }
     
     add_to_history(cmd);
-    
+    if (mini_strcmp(cmd, "tls13 test") == 0) {
+        static const uint8_t expected_early[32] = {
+            0x33, 0xad, 0x0a, 0x1c, 0x60, 0x7e, 0xc0, 0x3b,
+            0x09, 0xe6, 0xcd, 0x98, 0x93, 0x68, 0x0c, 0xe2,
+            0x10, 0xad, 0xf3, 0x00, 0xaa, 0x1f, 0x26, 0x60,
+            0xe1, 0xb2, 0x2e, 0x10, 0xf1, 0x70, 0xf9, 0x2a
+        };
+        static const uint8_t expected_empty_hash[32] = {
+            0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14,
+            0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+            0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c,
+            0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55
+        };
+
+        static const uint8_t expected_derived[32] = {
+            0x6f, 0x26, 0x15, 0xa1, 0x08, 0xc7, 0x02, 0xc5,
+            0x67, 0x8f, 0x54, 0xfc, 0x9d, 0xba, 0xb6, 0x97,
+            0x16, 0xc0, 0x76, 0x18, 0x9c, 0x48, 0x25, 0x0c,
+            0xeb, 0xea, 0xc3, 0x57, 0x6c, 0x36, 0x11, 0xba
+        };
+
+        uint8_t early[32];
+        uint8_t empty_hash[32];
+        uint8_t derived[32];
+        uint8_t zeros[32] = {0};
+        int valid = 1;
+
+        if (tls13_derive_early_secret(0, 0, early) != 0) {
+            print_string("TLS 1.3 early secret derivation failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+        static const char hex[] = "0123456789abcdef";
+        char actual[65];    
+        for (int i = 0; i < 32; i++) {
+            actual[i * 2] = hex[early[i] >> 4];
+            actual[i * 2 + 1] = hex[early[i] & 15];
+        }
+        actual[64] = 0;
+        print_string(actual, 64, video, cursor, COLOR_LIGHT_CYAN);
+        for (int i = 0; i < 32; i++) {
+            if (early[i] != expected_early[i]) {
+                valid = 0;
+                break;
+            }
+        }
+        uint8_t direct_hmac[32];
+        hmac_sha256(zeros, 32, zeros, 32, direct_hmac);
+
+        char hmac_hex[65];
+
+        for (int i = 0; i < 32; i++) {
+            hmac_hex[i * 2] = hex[direct_hmac[i] >> 4];
+            hmac_hex[i * 2 + 1] = hex[direct_hmac[i] & 15];
+        }
+
+        hmac_hex[64] = 0;
+        print_string(hmac_hex, 64, video, cursor, COLOR_LIGHT_CYAN);
+        if (!valid) {
+            print_string("TLS 1.3 early secret test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        sha256(zeros, 0, empty_hash);
+
+        for (int i = 0; i < 32; i++) {
+            if (empty_hash[i] != expected_empty_hash[i]) {
+                valid = 0;
+                break;
+            }
+        }
+
+        if (!valid) {
+            print_string("TLS 1.3 empty transcript hash test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        if (tls13_derive_secret(early, "derived", empty_hash, derived) != 0) {
+            print_string("TLS 1.3 derived secret calculation failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 32; i++) {
+            if (derived[i] != expected_derived[i]) {
+                valid = 0;
+                break;
+            }
+        }
+
+        if (!valid) {
+            print_string("TLS 1.3 derived secret test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        static const uint8_t shared_secret[32] = {
+            0x8b,0xd4,0x05,0x4f,0xb5,0x5b,0x9d,0x63,
+            0xfd,0xfb,0xac,0xf9,0xf0,0x4b,0x9f,0x0d,
+            0x35,0xe6,0xd6,0x3f,0x53,0x75,0x63,0xef,
+            0xd4,0x62,0x72,0x90,0x0f,0x89,0x49,0x2d
+        };
+
+        static const uint8_t expected_handshake[32] = {
+            0x1d,0xc8,0x26,0xe9,0x36,0x06,0xaa,0x6f,
+            0xdc,0x0a,0xad,0xc1,0x2f,0x74,0x1b,0x01,
+            0x04,0x6a,0xa6,0xb9,0x9f,0x69,0x1e,0xd2,
+            0x21,0xa9,0xf0,0xca,0x04,0x3f,0xbe,0xac
+        };
+
+        static const uint8_t transcript_hash[32] = {
+            0x86,0x0c,0x06,0xed,0xc0,0x78,0x58,0xee,
+            0x8e,0x78,0xf0,0xe7,0x42,0x8c,0x58,0xed,
+            0xd6,0xb4,0x3f,0x2c,0xa3,0xe6,0xe9,0x5f,
+            0x02,0xed,0x06,0x3c,0xf0,0xe1,0xca,0xd8
+        };
+
+        static const uint8_t expected_client_traffic[32] = {
+            0xb3,0xed,0xdb,0x12,0x6e,0x06,0x7f,0x35,
+            0xa7,0x80,0xb3,0xab,0xf4,0x5e,0x2d,0x8f,
+            0x3b,0x1a,0x95,0x07,0x38,0xf5,0x2e,0x96,
+            0x00,0x74,0x6a,0x0e,0x27,0xa5,0x5a,0x21
+        };
+
+        static const uint8_t expected_server_traffic[32] = {
+            0xb6,0x7b,0x7d,0x69,0x0c,0xc1,0x6c,0x4e,
+            0x75,0xe5,0x42,0x13,0xcb,0x2d,0x37,0xb4,
+            0xe9,0xc9,0x12,0xbc,0xde,0xd9,0x10,0x5d,
+            0x42,0xbe,0xfd,0x59,0xd3,0x91,0xad,0x38
+        };
+
+        uint8_t handshake_secret[32];
+        uint8_t client_traffic[32];
+        uint8_t server_traffic[32];
+
+        if (tls13_derive_handshake_secret(
+            early, shared_secret, handshake_secret) != 0) {
+            print_string("TLS handshake secret calculation failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 32; i++) {
+            if (handshake_secret[i] != expected_handshake[i]) {
+                print_string("TLS handshake secret test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+        }
+
+        if (tls13_derive_handshake_traffic_secrets(
+            handshake_secret, transcript_hash,
+            client_traffic, server_traffic) != 0) {
+            print_string("TLS handshake traffic calculation failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 32; i++) {
+            if (client_traffic[i] != expected_client_traffic[i]) {
+                print_string("TLS client traffic secret test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+
+            if (server_traffic[i] != expected_server_traffic[i]) {
+                print_string("TLS server traffic secret test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+        }
+
+
+        static const uint8_t expected_client_key[16] = {
+            0xdb,0xfa,0xa6,0x93,0xd1,0x76,0x2c,0x5b,
+            0x66,0x6a,0xf5,0xd9,0x50,0x25,0x8d,0x01
+        };
+
+        static const uint8_t expected_client_iv[12] = {
+            0x5b,0xd3,0xc7,0x1b,0x83,0x6e,
+            0x0b,0x76,0xbb,0x73,0x26,0x5f
+        };
+
+        static const uint8_t expected_nonce_one[12] = {
+            0x5b,0xd3,0xc7,0x1b,0x83,0x6e,
+            0x0b,0x76,0xbb,0x73,0x26,0x5e
+        };
+
+        uint8_t record_key[16];
+        uint8_t record_iv[12];
+        uint8_t nonce[12];
+
+        if (tls13_derive_record_key_iv(
+            client_traffic, record_key, record_iv) != 0) {
+            print_string("TLS record key derivation failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 16; i++) {
+            if (record_key[i] != expected_client_key[i]) {
+                print_string("TLS record key test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+        }
+
+        for (int i = 0; i < 12; i++) {
+            if (record_iv[i] != expected_client_iv[i]) {
+                print_string("TLS record IV test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+        }
+
+        if (tls13_record_nonce(record_iv, 0, nonce) != 0) {
+            print_string("TLS nonce calculation failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 12; i++) {
+            if (nonce[i] != expected_client_iv[i]) {
+                print_string("TLS sequence zero nonce test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+        }
+
+        if (tls13_record_nonce(record_iv, 1, nonce) != 0) {
+            print_string("TLS nonce calculation failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 12; i++) {
+            if (nonce[i] != expected_nonce_one[i]) {
+                print_string("TLS sequence one nonce test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+        }
+
+        print_string("TLS record key, IV, and nonce tests passed", -1, video, cursor, COLOR_LIGHT_GREEN);
+        print_string("TLS 1.3 key schedule tests passed", -1, video, cursor, COLOR_LIGHT_GREEN);
+        return;
+    }
+    if (mini_strcmp(cmd, "aesgcm test") == 0) {
+        static const uint8_t key[16] = {0};
+        static const uint8_t nonce[12] = {0};
+        static const uint8_t plaintext[16] = {0};
+
+        static const uint8_t expected_ciphertext[16] = {
+            0x03, 0x88, 0xda, 0xce,
+            0x60, 0xb6, 0xa3, 0x92,
+            0xf3, 0x28, 0xc2, 0xb9,
+            0x71, 0xb2, 0xfe, 0x78
+        };
+
+        static const uint8_t expected_tag[16] = {
+            0xab, 0x6e, 0x47, 0xd4,
+            0x2c, 0xec, 0x13, 0xbd,
+            0xf5, 0x3a, 0x67, 0xb2,
+            0x12, 0x57, 0xbd, 0xdf
+        };
+
+        uint8_t ciphertext[16];
+        uint8_t tag[16];
+        uint8_t decrypted[16];
+        int valid = 1;
+
+        if (aes128_gcm_encrypt(key, nonce, 0, 0,plaintext, 16, ciphertext, tag) != 0) {
+            print_string("AES-GCM encryption failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 16; i++) {
+            if (ciphertext[i] != expected_ciphertext[i] ||
+                tag[i] != expected_tag[i]) {
+                valid = 0;
+                break;
+            }
+        }
+
+        if (!valid) {
+            print_string("AES-GCM encryption test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        if (aes128_gcm_decrypt(key, nonce, 0, 0,ciphertext, 16, tag, decrypted) != 0) {
+            print_string("AES-GCM decryption failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 16; i++) {
+            if (decrypted[i] != plaintext[i]) {
+                valid = 0;
+                break;
+            }
+        }
+
+        if (!valid) {
+            print_string("AES-GCM decryption test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        tag[0] ^= 1;
+
+        if (aes128_gcm_decrypt(key, nonce, 0, 0,ciphertext, 16, tag, decrypted) == 0) {
+            print_string("AES-GCM accepted invalid tag", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        print_string("AES-128-GCM tests passed", -1, video, cursor, COLOR_LIGHT_GREEN);
+        return;
+    }
+
+    if (mini_strcmp(cmd, "tlsrecord test") == 0) {
+        static const uint8_t key[16] = {
+            0x10,0x21,0x32,0x43,0x54,0x65,0x76,0x87,
+            0x98,0xa9,0xba,0xcb,0xdc,0xed,0xfe,0x0f
+        };
+
+        static const uint8_t iv[12] = {
+            0x01,0x02,0x03,0x04,0x05,0x06,
+            0x07,0x08,0x09,0x0a,0x0b,0x0c
+        };
+
+        static const uint8_t message[] = {
+            'h','e','l','l','o'
+        };
+
+        uint8_t record[64];
+        uint8_t decrypted[32];
+        uint16_t record_length = 0;
+        uint16_t decrypted_length = 0;
+        uint8_t decrypted_type = 0;
+
+        if (tls13_record_encrypt(
+            key, iv, 0, 22,
+            message, sizeof(message),
+            record, sizeof(record), &record_length) != 0) {
+            print_string("TLS record encryption FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        if (record_length != 27) {
+            print_string("TLS record length test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        if (record[0] != 23 || record[1] != 3 || record[2] != 3) {
+            print_string("TLS record header test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        if (tls13_record_decrypt(
+            key, iv, 0,
+            record, record_length,
+            decrypted, sizeof(decrypted),
+            &decrypted_length, &decrypted_type) != 0) {
+            print_string("TLS record decryption FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        if (decrypted_type != 22 || decrypted_length != sizeof(message)) {
+            print_string("TLS record content metadata FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (uint16_t i = 0; i < sizeof(message); i++) {
+            if (decrypted[i] != message[i]) {
+                print_string("TLS record plaintext test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+        }
+
+        record[record_length - 1] ^= 1;
+
+        if (tls13_record_decrypt(
+            key, iv, 0,
+            record, record_length,
+            decrypted, sizeof(decrypted),
+            &decrypted_length, &decrypted_type) == 0) {
+            print_string("TLS record accepted corrupted tag", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        print_string("TLS 1.3 record tests passed", -1, video, cursor, COLOR_LIGHT_GREEN);
+        return;
+    }
+    if (mini_strcmp(cmd, "rnginfo") == 0) {
+        unsigned int max_leaf;
+        unsigned int a, b, c, d;
+
+        a = 0;
+        __asm__ __volatile__(
+            "cpuid"
+            : "=a"(max_leaf), "=b"(b), "=c"(c), "=d"(d)
+            : "a"(a), "c"(0)
+        );
+
+        if (max_leaf < 1) {
+            print_string("CPUID feature detection unavailable", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        a = 1;
+        __asm__ __volatile__(
+            "cpuid"
+            : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
+            : "a"(a), "c"(0)
+        );
+
+        int has_rdrand = (c & (1u << 30)) != 0;
+        int has_rdseed = 0;
+
+        if (max_leaf >= 7) {
+            a = 7;
+            __asm__ __volatile__(
+                "cpuid"
+                : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
+                : "a"(a), "c"(0)
+            );
+
+            has_rdseed = (b & (1u << 18)) != 0;
+        }
+
+        print_string("RDRAND: ", -1, video, cursor, COLOR_WHITE);
+        print_string(has_rdrand ? "supported" : "unavailable", -1, video, cursor,has_rdrand ? COLOR_LIGHT_GREEN : COLOR_LIGHT_RED);
+
+        print_string("RDSEED: ", -1, video, cursor, COLOR_WHITE);
+        print_string(has_rdseed ? "supported" : "unavailable", -1, video, cursor,has_rdseed ? COLOR_LIGHT_GREEN : COLOR_LIGHT_RED);
+        return;
+    }
+    if (mini_strcmp(cmd, "rngtest") == 0) {
+        uint8_t random_bytes[32];
+        static const char hex[] = "0123456789ABCDEF";
+        char output[96];
+
+        if (!virtio_rng_is_ready()) {
+            print_string("VirtIO RNG is not initialized", -1,
+                         video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        int count = virtio_rng_read(random_bytes, sizeof(random_bytes));
+
+        if (count != 32) {
+            print_string("VirtIO RNG read failed", -1,
+                         video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 32; i++) {
+            output[i * 2] = hex[random_bytes[i] >> 4];
+            output[i * 2 + 1] = hex[random_bytes[i] & 0x0F];
+        }
+
+        output[64] = '\0';
+
+        print_string("Random bytes: ", -1, video, cursor, COLOR_WHITE);
+        print_string(output, 64, video, cursor, COLOR_LIGHT_GREEN);
+        print_string("VirtIO RNG read successful", -1,
+                     video, cursor, COLOR_LIGHT_GREEN);
+        return;
+    }
+    if (mini_strcmp(cmd, "devrngtest") == 0) {
+        uint8_t random_bytes[32];
+        static const char hex[] = "0123456789ABCDEF";
+        char output[65];
+
+        int fd = vfs_open("/dev/random", FS_O_READ);
+        if (fd < 0) {
+            print_string("Cannot open /dev/random", -1,
+                         video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        int count = vfs_read(fd, (char*)random_bytes, 32);
+        vfs_close(fd);
+
+        if (count != 32) {
+            print_string("VFS random read failed", -1,
+                         video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 32; i++) {
+            output[i * 2] = hex[random_bytes[i] >> 4];
+            output[i * 2 + 1] = hex[random_bytes[i] & 0x0F];
+        }
+
+        output[64] = '\\0';
+
+        print_string("VFS random bytes: ", -1,
+                     video, cursor, COLOR_WHITE);
+        print_string(output, 64, video, cursor, COLOR_LIGHT_GREEN);
+        print_string("VFS VirtIO RNG read successful", -1,
+                     video, cursor, COLOR_LIGHT_GREEN);
+        return;
+    }
+
+    if (mini_strcmp(cmd, "hkdf test") == 0) {
+        static const uint8_t ikm[22] = {
+            0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+            0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+            0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+            0x0b, 0x0b, 0x0b, 0x0b
+        };
+
+        static const uint8_t salt[13] = {
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+            0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c
+        };
+
+        static const uint8_t info[10] = {
+            0xf0, 0xf1, 0xf2, 0xf3, 0xf4,
+            0xf5, 0xf6, 0xf7, 0xf8, 0xf9
+        };
+
+        static const char hex[] = "0123456789abcdef";
+        uint8_t output[42];
+        char result[85];
+
+        if (hkdf_sha256(salt, 13, ikm, 22, info, 10, output, 42) != 0) {
+            print_string("HKDF failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 42; i++) {
+            result[i * 2] = hex[output[i] >> 4];
+            result[i * 2 + 1] = hex[output[i] & 15];
+        }
+
+        result[84] = 0;
+        print_string(result, 84, video, cursor, COLOR_LIGHT_GREEN);
+        return;
+    }
+    if (mini_strcmp(cmd, "x25519 test") == 0) {
+        static const uint8_t scalar[32] = {
+            0xa5, 0x46, 0xe3, 0x6b, 0xf0, 0x52, 0x7c, 0x9d,
+            0x3b, 0x16, 0x15, 0x4b, 0x82, 0x46, 0x5e, 0xdd,
+            0x62, 0x14, 0x4c, 0x0a, 0xc1, 0xfc, 0x5a, 0x18,
+            0x50, 0x6a, 0x22, 0x44, 0xba, 0x44, 0x9a, 0xc4
+        };
+
+        static const uint8_t point[32] = {
+            0xe6, 0xdb, 0x68, 0x67, 0x58, 0x30, 0x30, 0xdb,
+            0x35, 0x94, 0xc1, 0xa4, 0x24, 0xb1, 0x5f, 0x7c,
+            0x72, 0x66, 0x24, 0xec, 0x26, 0xb3, 0x35, 0x3b,
+            0x10, 0xa9, 0x03, 0xa6, 0xd0, 0xab, 0x1c, 0x4c
+        };
+
+        static const uint8_t expected[32] = {
+            0xc3, 0xda, 0x55, 0x37, 0x9d, 0xe9, 0xc6, 0x90,
+            0x8e, 0x94, 0xea, 0x4d, 0xf2, 0x8d, 0x08, 0x4f,
+            0x32, 0xec, 0xcf, 0x03, 0x49, 0x1c, 0x71, 0xf7,
+            0x54, 0xb4, 0x07, 0x55, 0x77, 0xa2, 0x85, 0x52
+        };
+
+        uint8_t output[32];
+        int valid = 1;
+
+        if (x25519(output, scalar, point) != 0) {
+            print_string("X25519 failed", -1, video, cursor, COLOR_LIGHT_RED);
+            return;
+        }
+
+        for (int i = 0; i < 32; i++) {
+            if (output[i] != expected[i]) {
+                valid = 0;
+                break;
+            }
+        }
+
+        if (valid) {
+            print_string("X25519 RFC 7748 test passed", -1, video, cursor, COLOR_LIGHT_GREEN);
+        } else {
+            print_string("X25519 RFC 7748 test FAILED", -1, video, cursor, COLOR_LIGHT_RED);
+        }
+
+        return;
+    }
+    if (mini_strcmp(cmd, "hmac test") == 0) {
+        static const uint8_t key[] = "key";
+        static const uint8_t message[] = "The quick brown fox jumps over the lazy dog";
+        static const char hex[] = "0123456789abcdef";
+        uint8_t digest[32];
+        char output[65];
+
+        hmac_sha256(key, 3, message, 43, digest);
+
+        for (int i = 0; i < 32; i++) {
+            output[i * 2] = hex[digest[i] >> 4];
+            output[i * 2 + 1] = hex[digest[i] & 15];
+        }
+
+        output[64] = 0;
+        print_string(output, 64, video, cursor, COLOR_LIGHT_GREEN);
+        return;
+    }
+    if (mini_strcmp(cmd, "sha256 test") == 0) {
+        uint8_t digest[32];
+        static const uint8_t input[] = "abc";
+        char output[65];
+        static const char hex[] = "0123456789abcdef";
+
+        sha256(input, 3, digest);
+
+        for (int i = 0; i < 32; i++) {
+            output[i * 2] = hex[digest[i] >> 4];
+            output[i * 2 + 1] = hex[digest[i] & 15];
+        }   
+
+        output[64] = 0;
+        print_string(output, 64, video, cursor, COLOR_LIGHT_GREEN);
+        return;
+    }
     if (mini_strcmp(cmd, "pwd") == 0) {
         handle_pwd_command(video, cursor);
     } else if (mini_strcmp(cmd, "dns") == 0) {
@@ -4727,6 +5336,19 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         }
     } else if (mini_strcmp(cmd, "pciscan") == 0) {
         pci_scan_and_print(video, cursor);
+    } else if (mini_strcmp(cmd, "rngpci") == 0) {
+        PciVirtioRngInfo info;
+        if (pci_find_virtio_rng(&info)) {
+            print_string("VirtIO RNG: detected", -1, video, cursor, COLOR_LIGHT_GREEN);
+
+            if (info.io_base) {
+                print_string("VirtIO RNG: I/O BAR valid", -1, video, cursor, COLOR_LIGHT_GREEN);
+            } else {
+                print_string("VirtIO RNG: invalid I/O BAR", -1, video, cursor, COLOR_LIGHT_RED);
+            }
+        } else {
+            print_string("VirtIO RNG: not found", -1, video, cursor, COLOR_LIGHT_RED);
+        }
     } else if (mini_strcmp(cmd, "rtltest") == 0) {
         Rtl8139Status status;
         int result = 1;
@@ -5401,12 +6023,21 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         int_to_str((int)stats.syn_received, value); str_concat(line, value);
         str_concat(line, " synack=");
         int_to_str((int)stats.synack_sent, value); str_concat(line, value);
+        str_concat(line, " retries=");
+        int_to_str((int)stats.syn_retransmitted, value); str_concat(line, value);
         str_concat(line, " est=");
         int_to_str((int)stats.established, value); str_concat(line, value);
         str_concat(line, " ack=");
         int_to_str((int)stats.ack_sent, value); str_concat(line, value);
         print_string(line, -1, video, cursor, COLOR_LIGHT_GREEN);
-
+        line[0] = 0;
+        str_concat(line, "TCP rx_bytes=");
+        int_to_str((int)stats.rx_bytes, value); str_concat(line, value);
+        str_concat(line, " rejected=");
+        int_to_str((int)stats.rx_rejected, value); str_concat(line, value);
+        str_concat(line, " win_updates=");
+        int_to_str((int)stats.window_updates, value); str_concat(line, value);
+        print_string(line, -1, video, cursor, COLOR_LIGHT_GREEN);
         line[0] = 0;
         str_concat(line, "TCP listen=");
         if (tcp_get_listen_port(&listen_port)) {
@@ -5628,7 +6259,10 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         }
 
         int r = sock_recv(fd, payload, 512, &payload_len);
-
+        if (r==-3){
+            print_string("TCP: peer closed",-1,video,cursor,COLOR_YELLOW);
+            return;
+        }
         if (r == 0) {
             print_string("TCP: no data received", -1, video, cursor, COLOR_YELLOW);
             return;

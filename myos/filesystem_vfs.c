@@ -388,7 +388,6 @@ enum {
     DEV_ID_STDERR = 5,
 };
 
-static uint32_t dev_rand_state = 0x12345678u;
 static int dev_term_cursor = -1;
 
 static void dev_ensure_cursor(void) {
@@ -471,11 +470,8 @@ static int vfs_dev_read(int fd, char* buf, int count) {
     }
 
     if (dev_id == DEV_ID_RANDOM) {
-        for (int i = 0; i < count; i++) {
-            dev_rand_state = dev_rand_state * 1664525u + 1013904223u + (uint32_t)ticks;
-            buf[i] = (char)((dev_rand_state >> 24) & 0xFF);
-        }
-        return count;
+        if (!virtio_rng_is_ready()) return -1;
+        return virtio_rng_read((uint8_t*)buf, (uint32_t)count);
     }
 
     if (dev_id == DEV_ID_STDIN) {
