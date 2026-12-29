@@ -20,25 +20,22 @@
 #define COLOR_LIGHT_MAGENTA 0x0D
 #define COLOR_YELLOW        0x0E
 #define COLOR_WHITE         0x0F
-
-// Legacy filesystem disk region used by filesystem.c.
-// Keep it away from the new block-based FS region to avoid on-disk overlap.
 #define FS_DISK_SECTOR 18400
 #define FS_SECTOR_COUNT 320
 
-// --- Common Definitions ---
+
 #define MAX_PATH_LENGTH 128
 #define MAX_NAME_LENGTH 32
 #define MAX_CHILDREN 32
 #define MAX_NODES 32
-// --- User Authentication ---
+
 #define MAX_USERS 8
 
 #define MAX_GROUPS 8
 
 typedef struct {
     char name[MAX_NAME_LENGTH];
-    unsigned int bitmask; // 1, 2, 4, 8, ...
+    unsigned int bitmask; 
     int used;
 } Group;
 
@@ -69,12 +66,10 @@ extern User user_table[MAX_USERS];
 extern int user_count;
 extern int current_user_idx; // -1 means no user logged in
 
-// --- Filesystem Configuration ---
 #define MAX_FILE_CONTENT 2048
 #define MAX_FILE_NAME 32
 #define MAX_CMD_BUFFER 2048
 
-// --- Process Management ---
 #define MAX_PROCESSES 64
 #define MAX_PROCESS_MMAP_REGIONS 16
 
@@ -221,7 +216,6 @@ void nosound(void);
 void handle_beep_command(const char *args, void *video, void *cursor);
 
 
-// --- Interrupt Definitions ---
 #define PIC1_COMMAND 0x20
 #define PIC1_DATA    0x21
 #define PIC2_COMMAND 0xA0
@@ -241,7 +235,6 @@ struct IDT_ptr {
     unsigned int base;
 } __attribute__((packed));
 
-// --- Global Variables ---
 extern volatile int ticks;
 extern char last_key;
 extern int just_saved;
@@ -375,7 +368,6 @@ typedef struct {
     char message[LOGGER_MESSAGE_MAX];
 } LogEntry;
 
-// --- Function Declarations ---
 
 // Memory management
 void init_paging(uint32_t mb_magic, uint32_t mb_info_addr);
@@ -642,7 +634,9 @@ int sock_get_info(int index, SocketInfo* out_info);
 int sock_send(int fd, const uint8_t* payload, int payload_len);
 int sock_recv(int fd, uint8_t* output, int max_length, int* out_length);
 //HTTP
-int http_get(const uint8_t ip[4], const char* path,char* output, int capacity,int* out_length, int* status_code);
+int http_get(const uint8_t ip[4], const char* host, const char* path,char* output, int capacity, int* out_length, int* status_code);
+//DNS
+int dns_resolve(const char* hostname, uint8_t* out_ip);
 // TCP
 int tcp_poll_once(void);
 int tcp_process_frame(const uint8_t* frame, int length);

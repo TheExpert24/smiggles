@@ -121,31 +121,49 @@ int dns_parse_response(const uint8_t* payload, int payload_len, uint16_t expecte
     }
     return -9;
 }
-int resolve_domain_example(const char* target_domain, uint8_t* out_ip) {
-    uint8_t dns_server[4] = {10, 0, 2, 3}; 
-    uint16_t q_id = 0xAA55;
+int dns_resolve(const char* hostname, uint8_t* out_ip) {
+    uint8_t dns_server[4] = {10, 0, 2, 3};
     uint8_t rx_buffer[512];
     uint8_t src_ip[4];
     uint16_t src_port;
+    uint16_t q_id = 0xAA55;
     int rx_len = 0;
+    int fd;
 
-    int fd = sock_open_udp();
-    if (fd < 0) return -10;
-
-    sock_bind(fd, 54321);
-
-    if (dns_send_query(dns_server, target_domain, q_id) <= 0) {
-        sock_close(fd);
+    if (!hostname || !out_ip || !hostname[0])
         return -1;
+
+    fd = sock_open_udp();
+    if (fd < 0) return -2;
+
+    if (sock_bind(fd, 54321) < 0) {
+        sock_close(fd);
+        return -3;
     }
 
-    int res = sock_recvfrom(fd, src_ip, &src_port, rx_buffer, sizeof(rx_buffer), &rx_len);
-    sock_close(fd);
+    if (dns_send_query(dns_server, hostname, q_id) <= 0) {
+        sock_close(fd);
+        return -4;
+    }
 
-    if (res > 0) {
-        if (dns_parse_response(rx_buffer, rx_len, q_id, out_ip) == 1) {
-            return 1;
+    for (int attempt = 0; attempt < 100; attempt++) {
+        int result = sock_recvfrom(
+            fd, src_ip, &src_port,
+            rx_buffer, sizeof(rx_buffer), &rx_len
+        );
+
+        if (result > 0) {
+            if (dns_parse_response(
+                rx_buffer, rx_len, q_id, out_ip
+            ) == 1) {
+                sock_close(fd);
+                return 1;
+            }
         }
+
+        for (volatile int delay = 0; delay < 10000; delay++);
     }
-    return -2;
+
+    sock_close(fd);
+    return -5;
 }

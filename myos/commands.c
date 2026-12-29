@@ -180,14 +180,14 @@ static void shell_normalize_abs_path(const char* abs_path, char* out_path) {
         str_concat(out_path, parts[p]);
     }
 }
-extern int resolve_domain_example(const char* target_domain, uint8_t* out_ip);
+extern int dns_resolve(const char* hostname, uint8_t* out_ip);
 
 void cmd_dns_test(char* video, int* cursor) {
     uint8_t resolved_ip[4] = {0};
     
     print_string("Sending DNS query to the domain name\n", -1, video, cursor, 0x0E);
     //domain name. works with any domain you enter here
-    int result = resolve_domain_example("nixoninc.tech", &resolved_ip[0]);
+    int result = dns_resolve("nixoninc.tech", resolved_ip);
     if (result == 1) {
         print_string("Success!\n", -1, video, cursor, 0x0A);
     } else {
@@ -6088,7 +6088,7 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         print_string("TCP usage: tcp listen|poll|stats|conns", -1, video, cursor, COLOR_YELLOW);
     } else if (cmd[0] == 'h' && cmd[1] == 't' && cmd[2] == 't' &&cmd[3] == 'p' && cmd[4] == ' ' &&cmd[5] == 'g' && cmd[6] == 'e' && cmd[7] == 't' &&cmd[8] == ' ') {
         uint8_t ip[4];
-        char ip_buf[20];
+        char host[128];
         char path[128];
         char response[8192];
         const char* p = cmd + 9;
@@ -6100,8 +6100,8 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         while (*p == ' ') p++;
 
         while (*p && *p != ' ' && i < 19)
-            ip_buf[i++] = *p++;
-        ip_buf[i] = 0;
+            host[i++] = *p++;
+        host[i] = 0;
 
         while (*p == ' ') p++;
 
@@ -6110,15 +6110,20 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
             path[i++] = *p++;
         path[i] = 0;
 
-        if (!parse_ipv4_text(ip_buf, ip) ||
-            path[0] != '/' || path[0] == 0) {
-            print_string("Usage: http get <IPv4> <path>", -1, video, cursor, COLOR_LIGHT_RED);
+        if (host[0] == 0 || path[0] != '/' || path[0] == 0) {
+            print_string("Usage: http get <hostname|IPv4> <path>", -1, video, cursor, COLOR_LIGHT_RED);
             return;
         }
-
+        if (!parse_ipv4_text(host, ip)) {
+            print_string("HTTP: resolving hostname...", -1, video, cursor, COLOR_YELLOW);
+            if (dns_resolve(host, ip) != 1) {
+                print_string("HTTP: DNS resolution failed", -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+        }
         print_string("HTTP: connecting...", -1, video, cursor, COLOR_YELLOW);
 
-        r = http_get(ip, path, response, sizeof(response),&body_length, &status);
+        r = http_get(ip, host, path, response, sizeof(response), &body_length, &status);
 
         if (r < 0) {
             char line[64];
