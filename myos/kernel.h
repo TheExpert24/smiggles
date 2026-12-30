@@ -634,7 +634,7 @@ int sock_get_info(int index, SocketInfo* out_info);
 int sock_send(int fd, const uint8_t* payload, int payload_len);
 int sock_recv(int fd, uint8_t* output, int max_length, int* out_length);
 //HTTP
-int http_get(const uint8_t ip[4], const char* host, const char* path,char* output, int capacity, int* out_length, int* status_code);
+int http_get(const uint8_t ip[4], const char* host, const char* path,char* output, int capacity, int* out_length, int* status_code,char* location, int location_capacity);
 //DNS
 int dns_resolve(const char* hostname, uint8_t* out_ip);
 // TCP

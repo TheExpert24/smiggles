@@ -6090,7 +6090,8 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
         uint8_t ip[4];
         char host[128];
         char path[128];
-        char response[8192];
+        char location[256];
+        char response[65536];
         const char* p = cmd + 9;
         int i = 0;
         int body_length = 0;
@@ -6099,7 +6100,7 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
 
         while (*p == ' ') p++;
 
-        while (*p && *p != ' ' && i < 19)
+        while (*p && *p != ' ' && i < (int)sizeof(host) - 1)
             host[i++] = *p++;
         host[i] = 0;
 
@@ -6115,27 +6116,83 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
             return;
         }
         if (!parse_ipv4_text(host, ip)) {
-            print_string("HTTP: resolving hostname...", -1, video, cursor, COLOR_YELLOW);
+            print_string("HTTP: resolving hostname...", -1,video, cursor, COLOR_YELLOW);
             if (dns_resolve(host, ip) != 1) {
-                print_string("HTTP: DNS resolution failed", -1, video, cursor, COLOR_LIGHT_RED);
+                print_string("HTTP: DNS resolution failed", -1,video, cursor, COLOR_LIGHT_RED);
                 return;
             }
         }
         print_string("HTTP: connecting...", -1, video, cursor, COLOR_YELLOW);
 
-        r = http_get(ip, host, path, response, sizeof(response), &body_length, &status);
+        for (int redirects = 0; redirects <= 5; redirects++) {
+            location[0] = 0;
 
-        if (r < 0) {
-            char line[64];
-            char value[24];
+            r = http_get(ip, host, path,response, sizeof(response),&body_length, &status,location, sizeof(location));
 
-            line[0] = 0;
-            str_concat(line, "HTTP: request failed code=");
-            int_to_str(r, value);
-            str_concat(line, value);
+            if (r < 0) {
+                char line[64];
+                char value[24];
 
-            print_string(line, -1, video, cursor, COLOR_LIGHT_RED);
-            return;
+                line[0] = 0;
+                str_concat(line, "HTTP: request failed code=");
+                int_to_str(r, value);
+                str_concat(line, value);
+
+                print_string(line, -1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+
+            if (status != 301 && status != 302 &&status != 307 && status != 308)
+                break;
+
+            if (redirects == 5) {
+                print_string("HTTP: too many redirects", -1,video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+
+            if (location[0] == 0) {
+                print_string("HTTP: redirect missing Location",-1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
+
+            if (location[0] == '/') {
+                int j = 0;
+
+                while (location[j] && j < (int)sizeof(path) - 1) {
+                    path[j] = location[j];
+                    j++;
+                }
+                path[j] = 0;
+            } else if (location[0] == 'h' &&location[1] == 't' &&location[2] == 't' &&location[3] == 'p' &&location[4] == ':' &&location[5] == '/' &&location[6] == '/') {
+                const char* p = location + 7;
+                int j = 0;
+
+                while (*p && *p != '/' &&j < (int)sizeof(host) - 1) {
+                    host[j++] = *p++;
+                }
+                host[j] = 0;
+
+                if (host[0] == 0 || *p != '/') {
+                    print_string("HTTP: invalid redirect URL",-1, video, cursor, COLOR_LIGHT_RED);
+                    return;
+                }
+
+                j = 0;
+                while (*p && j < (int)sizeof(path) - 1) {
+                    path[j++] = *p++;
+                }
+                path[j] = 0;
+
+                if (!parse_ipv4_text(host, ip)) {
+                    if (dns_resolve(host, ip) != 1) {
+                        print_string("HTTP: redirect DNS failed",-1, video, cursor, COLOR_LIGHT_RED);
+                        return;
+                    }
+                }
+            } else {
+                print_string("HTTP: unsupported redirect URL",-1, video, cursor, COLOR_LIGHT_RED);
+                return;
+            }
         }
 
         {
