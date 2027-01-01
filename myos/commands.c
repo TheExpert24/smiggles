@@ -88,7 +88,7 @@ void command_test_sound(void *video, void *cursor) {
 
     print_string("Tone streaming finished.\n", 25, video, cursor, COLOR_LIGHT_GREEN);
 }
-extern void play_wav_file_resolved(const char* resolved_path);
+extern int play_wav_file_resolved(const char* resolved_path);
 
 void command_play(const char* args, void* video, void* cursor) {
     char* vid = (char*)video;
@@ -116,9 +116,19 @@ void command_play(const char* args, void* video, void* cursor) {
         return;
     }
 
-    print_string("Streaming audio file via VFS...\n", 32, vid, cur, COLOR_LIGHT_GREEN);
-    play_wav_file_resolved(clean_name);
-    print_string("Playback operation finished.\n", 29, vid, cur, COLOR_LIGHT_GREEN);
+    print_string("Playing WAV...\n", -1, vid, cur, COLOR_LIGHT_GREEN);
+    int result = play_wav_file_resolved(clean_name);
+    if (result == 0) {
+        print_string("Playback finished.\n", -1, vid, cur, COLOR_LIGHT_GREEN);
+    } else if (result == -1) {
+        print_string("play: could not open WAV file.\n", -1, vid, cur, COLOR_LIGHT_RED);
+    } else if (result == -2) {
+        print_string("play: needs mono 16-bit PCM WAV.\n", -1, vid, cur, COLOR_LIGHT_RED);
+    } else if (result == -3) {
+        print_string("play: could not open audio device.\n", -1, vid, cur, COLOR_LIGHT_RED);
+    } else {
+        print_string("play: audio read/write failed.\n", -1, vid, cur, COLOR_LIGHT_RED);
+    }
 }
 
 static char newfs_cwd[MAX_PATH_LENGTH] = "/";
@@ -6608,7 +6618,7 @@ static void dispatch_command_internal(const char* cmd, char* video, int* cursor)
             "halt - shutdown\n"
             "gui - open the graphical desktop prototype\n"
             "playgif <bgf filename> - plays the gif\n"
-            "play <wav filename> - plays the sound of the wav file\n"
+            "play <wav filename> - plays mono 16-bit PCM WAV files\n"
             "beep <frequency number> - plays a sound\n"
             "\n"
             "More: help net | help pkg | help admin | help dev",

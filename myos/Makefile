@@ -7,6 +7,9 @@ LDFLAGS = -T linker.ld -nostdlib
 #PUT PNGS TO SEED HERE as in PNG_FILES ?= image.png image2.png image3.png... etc
 PNG_FILES ?= bliss.png peasa.png
 PNG_ASSETS = $(addprefix ../tools/,$(PNG_FILES))
+# WAV modules are installed into the filesystem root during boot.
+AUDIO_FILES ?= starspangledbanner.wav
+AUDIO_ASSETS = $(addprefix ../tools/,$(AUDIO_FILES))
 
 QEMU ?= $(shell \
 	command -v qemu-system-i386 2>/dev/null || \
@@ -81,18 +84,20 @@ kernel.elf: $(OBJS) linker.ld
 		$(GRUB_FILE) --is-x86-multiboot2 $@ || { echo "Not multiboot2!"; exit 1; }; \
 	fi
 
-iso/boot/grub/grub.cfg: Makefile
+iso/boot/grub/grub.cfg: Makefile $(PNG_ASSETS) $(AUDIO_ASSETS)
 	mkdir -p iso/boot/grub
 	{ printf 'set timeout=0\nset default=0\nset gfxmode=1024x768x32\nset gfxpayload=keep\nterminal_input console\nterminal_output console\ninsmod multiboot2\nmultiboot2 /boot/kernel.elf\n'; \
 	  for png in $(PNG_FILES); do printf 'module2 /%s smiggles-image:%s\n' "$$png" "$$png"; done; \
+	  for audio in $(AUDIO_FILES); do printf 'module2 /%s smiggles-audio:%s\n' "$$audio" "$$audio"; done; \
 	  printf 'boot\n'; \
 	} > $@
 
-smiggles.iso: kernel-bios.elf iso/boot/grub/grub.cfg $(PNG_ASSETS)
+smiggles.iso: kernel-bios.elf iso/boot/grub/grub.cfg $(PNG_ASSETS) $(AUDIO_ASSETS)
 	$(call check_tool,$(GRUB_MKRESCUE),grub-mkrescue / i686-elf-grub-mkrescue,GRUB_MKRESCUE)
 	mkdir -p iso/boot
 	cp kernel-bios.elf iso/boot/kernel.elf
 	@if [ -n "$(strip $(PNG_FILES))" ]; then cp $(PNG_ASSETS) iso/; fi
+	@if [ -n "$(strip $(AUDIO_FILES))" ]; then cp $(AUDIO_ASSETS) iso/; fi
 	@if [ -d ../tools ] ; then cp -f ../tools/*.bgf iso/ 2>/dev/null || true ; fi
 	$(GRUB_MKRESCUE) -o $@ iso >/dev/null
 

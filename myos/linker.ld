@@ -26,7 +26,7 @@ SECTIONS
 
         . = ALIGN(16);
         stack_bottom = .;
-        . = . + 0x10000; /* 64 KiB stack */
+        . = . + 0x40000; /* 256 KiB stack for the command dispatcher and call chain. */
         stack_top = .;
 
         __bss_end = .;

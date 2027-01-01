@@ -15,6 +15,19 @@ static int current_buffer_half = 0;
 static uint32_t current_sample_rate = 8000;
 static uint32_t current_byte_rate = 8000;
 static volatile uint32_t dma_irq_count = 0;
+static const uint8_t* async_samples;
+static uint32_t async_total_bytes;
+static uint32_t async_sample_rate;
+static uint32_t async_chunk_bytes;
+static volatile uint32_t async_position_bytes;
+static volatile int async_active;
+static volatile int async_paused;
+static volatile int async_chunk_active;
+static volatile int async_failed;
+static volatile int async_ignore_next_irq;
+static volatile int async_volume_percent = 100;
+
+void sb16_async_stop(void);
 
 static int sb16_write_dsp(uint8_t val) {
     for (uint32_t i = 0; i < 1000000; i++) {
@@ -32,13 +45,55 @@ static void isa_dma_setup_channel5(uint32_t buffer_phys, uint32_t length) {
     uint32_t count = words - 1;
     outb(0xD4, 0x04 | 1);
     outb(0xD8, 0x00);
-    outb(0xD6, 0x44 | 0x00 | 1);
+    outb(0xD6, 0x49); // Memory-to-device, single transfer on DMA channel 5.
     outb(0xC4, (buffer_phys >> 1) & 0xFF);
     outb(0xC4, ((buffer_phys >> 1) >> 8) & 0xFF);
     outb(0x8B, (buffer_phys >> 16) & 0xFF);
     outb(0xC6, count & 0xFF);
     outb(0xC6, (count >> 8) & 0xFF);
     outb(0xD4, 0x00 | 1);
+}
+
+static uint32_t sb16_irq_save(void) {
+    uint32_t flags;
+    asm volatile("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+static void sb16_irq_restore(uint32_t flags) {
+    if (flags & (1u << 9)) asm volatile("sti" : : : "memory");
+}
+
+static int sb16_async_start_chunk(void) {
+    if (!async_active || async_position_bytes >= async_total_bytes) return 0;
+    uint32_t length = async_total_bytes - async_position_bytes;
+    if (length > 8192u) length = 8192u;
+    length &= ~1u;
+    if (length < 2u) return -1;
+
+    for (uint32_t i = 0; i < length; i += 2) {
+        uint16_t raw = (uint16_t)async_samples[async_position_bytes + i] |
+                       ((uint16_t)async_samples[async_position_bytes + i + 1]
+                        << 8);
+        int32_t sample = (int16_t)raw;
+        sample = sample * async_volume_percent / 100;
+        uint16_t output = (uint16_t)(int16_t)sample;
+        dma_buffer[i] = (uint8_t)(output & 0xFF);
+        dma_buffer[i + 1] = (uint8_t)(output >> 8);
+    }
+
+    inb(0x22F);
+    isa_dma_setup_channel5((uint32_t)dma_buffer, length);
+    async_chunk_bytes = length;
+    async_chunk_active = 1;
+    if (sb16_write_dsp(0xB0) != 0 ||
+        sb16_write_dsp(0x10) != 0 ||
+        sb16_write_dsp((uint8_t)((length / 2u - 1u) & 0xFF)) != 0 ||
+        sb16_write_dsp((uint8_t)((length / 2u - 1u) >> 8)) != 0) {
+        async_chunk_active = 0;
+        return -1;
+    }
+    return 0;
 }
 
 static int sb16_open(const char* path, int flags) {
@@ -60,6 +115,16 @@ static int sb16_open(const char* path, int flags) {
     current_buffer_half = 0;
     current_sample_rate = 8000;
     current_byte_rate = 8000;
+    async_samples = 0;
+    async_total_bytes = 0;
+    async_sample_rate = 0;
+    async_chunk_bytes = 0;
+    async_position_bytes = 0;
+    async_active = 0;
+    async_paused = 0;
+    async_chunk_active = 0;
+    async_failed = 0;
+    async_ignore_next_irq = 0;
     
     inb(0x22F); // Flush any stale hardware bits
     return 0;
@@ -155,10 +220,157 @@ void sb16_set_stream_rate(uint32_t rate) {
 void sb16_irq_handler(void) {
     inb(0x22F);
     dma_irq_count++;
+    if (async_ignore_next_irq) {
+        async_ignore_next_irq = 0;
+    } else if (async_active && async_chunk_active) {
+        async_position_bytes += async_chunk_bytes;
+        async_chunk_active = 0;
+        if (async_position_bytes >= async_total_bytes) {
+            async_position_bytes = async_total_bytes;
+            outb(0xD4, 0x05);
+            async_active = 0;
+            async_paused = 0;
+        } else if (!async_paused && sb16_async_start_chunk() != 0) {
+            outb(0xD4, 0x05);
+            async_failed = 1;
+            async_active = 0;
+        }
+    }
     outb(PIC_EOI, PIC1_COMMAND);
 }
+
+int sb16_async_start(const uint8_t* samples, uint32_t length,
+                     uint32_t sample_rate, uint32_t position,
+                     int volume_percent) {
+    if (!samples || length < 2u || (length & 1u) != 0 ||
+        sample_rate < 4000u || sample_rate > 48000u) {
+        return -1;
+    }
+    if (position > length) position = length;
+    position &= ~1u;
+    sb16_async_stop();
+
+    uint32_t flags = sb16_irq_save();
+    async_samples = samples;
+    async_total_bytes = length;
+    async_sample_rate = sample_rate;
+    async_position_bytes = position;
+    async_volume_percent = volume_percent < 0 ? 0 :
+                           (volume_percent > 100 ? 100 : volume_percent);
+    async_failed = 0;
+    async_paused = 0;
+    async_chunk_active = 0;
+    async_active = position < length;
+
+    int result = 0;
+    if (async_active &&
+        (sb16_write_dsp(0x41) != 0 ||
+         sb16_write_dsp((uint8_t)((async_sample_rate >> 8) & 0xFF)) != 0 ||
+         sb16_write_dsp((uint8_t)(async_sample_rate & 0xFF)) != 0 ||
+         sb16_async_start_chunk() != 0)) {
+        async_failed = 1;
+        async_active = 0;
+        result = -1;
+    }
+    sb16_irq_restore(flags);
+    return result;
+}
+
+void sb16_async_pause(void) {
+    uint32_t flags = sb16_irq_save();
+    if (async_active && !async_paused) {
+        sb16_write_dsp(0xD5);
+        async_paused = 1;
+    }
+    sb16_irq_restore(flags);
+}
+
+void sb16_async_resume(void) {
+    uint32_t flags = sb16_irq_save();
+    if (async_active && async_paused) {
+        async_paused = 0;
+        if (async_chunk_active) {
+            if (sb16_write_dsp(0xD6) != 0) {
+                outb(0xD4, 0x05);
+                async_failed = 1;
+                async_active = 0;
+            }
+        } else if (sb16_async_start_chunk() != 0) {
+            outb(0xD4, 0x05);
+            async_failed = 1;
+            async_active = 0;
+        }
+    }
+    sb16_irq_restore(flags);
+}
+
+void sb16_async_stop(void) {
+    uint32_t flags = sb16_irq_save();
+    if (async_active || async_chunk_active) sb16_write_dsp(0xD5);
+    outb(0xD4, 0x05);
+    inb(0x22F);
+    async_active = 0;
+    async_paused = 0;
+    async_chunk_active = 0;
+    async_failed = 0;
+    async_samples = 0;
+    async_total_bytes = 0;
+    async_chunk_bytes = 0;
+    async_position_bytes = 0;
+    sb16_irq_restore(flags);
+}
+
+int sb16_async_seek(uint32_t position, int resume) {
+    if (!async_samples || !async_total_bytes) return -1;
+    if (position > async_total_bytes) position = async_total_bytes;
+    position &= ~1u;
+
+    uint32_t flags = sb16_irq_save();
+    if (async_active && !async_paused) sb16_write_dsp(0xD5);
+    outb(0xD4, 0x05);
+    inb(0x22F);
+    outb(PIC1_COMMAND, 0x0A);
+    if (inb(PIC1_COMMAND) & (1u << 5))
+        async_ignore_next_irq = 1;
+    outb(PIC1_COMMAND, 0x0B);
+    async_chunk_active = 0;
+    async_position_bytes = position;
+    async_failed = 0;
+    async_active = position < async_total_bytes;
+    async_paused = !resume && async_active;
+
+    int result = 0;
+    if (async_active && resume && sb16_async_start_chunk() != 0) {
+        outb(0xD4, 0x05);
+        async_failed = 1;
+        async_active = 0;
+        result = -1;
+    }
+    sb16_irq_restore(flags);
+    return result;
+}
+
+void sb16_async_set_volume(int volume_percent) {
+    if (volume_percent < 0) volume_percent = 0;
+    if (volume_percent > 100) volume_percent = 100;
+    async_volume_percent = volume_percent;
+}
+
+uint32_t sb16_async_get_position(void) {
+    return async_position_bytes;
+}
+
+int sb16_async_is_active(void) {
+    return async_active;
+}
+
+int sb16_async_has_failed(void) {
+    return async_failed;
+}
+
 static int sb16_close(int backend_fd) {
     (void)backend_fd;
+    sb16_async_stop();
     if (sb16_ring_available() > 0) {
         playback_active = 1;
         while (sb16_ring_available() > 0) {

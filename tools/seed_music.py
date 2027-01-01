@@ -8,6 +8,7 @@ from pathlib import Path
 SECTOR_SIZE = 512
 BLOCK_SIZE = 4096
 SECTORS_PER_BLOCK = BLOCK_SIZE // SECTOR_SIZE
+MAX_FILE_SIZE = (12 + BLOCK_SIZE // 4) * BLOCK_SIZE
 FS_MAGIC = 0x534D4947
 FS_SUPERBLOCK_SECTOR = 2
 FS_INODE_BITMAP_SECTOR = 3
@@ -106,6 +107,9 @@ def read_dir_bytes(f, inode_bytes):
     return bytes(out)
 
 def write_file_bytes(f, inode_bytes, data, block_bitmap, counters):
+    if len(data) > MAX_FILE_SIZE:
+        raise RuntimeError(f"file exceeds single-indirect filesystem limit ({MAX_FILE_SIZE} bytes)")
+
     for i in range(12): 
         struct.pack_into("<I", inode_bytes, 40 + i * 4, 0)
     struct.pack_into("<I", inode_bytes, 88, 0)
@@ -147,8 +151,7 @@ def main(argv):
     if len(argv) < 2: return 1
     img_path = Path(argv[1])
     if not img_path.exists(): return 1
-    wav_paths = sorted(Path(".").glob("*.wav")) + sorted(Path("tools").glob("*.wav"))
-    seed_paths = wav_paths + [Path("../nixon.txt")]
+    seed_paths = [Path("tools/starspangledbanner.wav")]
     seed_paths = [p for p in seed_paths if p.is_file()]
     if not seed_paths:
         print("No files found to seed.")
@@ -177,13 +180,16 @@ def main(argv):
         for seed_path in seed_paths:
             filename = seed_path.name
             if filename in existing_names: continue
-            wav_bytes = seed_path.read_bytes()
+            if seed_path.stat().st_size > MAX_FILE_SIZE:
+                print(f"Skipping {filename}: exceeds the single-indirect filesystem limit ({MAX_FILE_SIZE} bytes).")
+                continue
+            file_bytes = seed_path.read_bytes()
             new_inode_num = allocate_inode(inode_bitmap, counters)
             new_inode = bytearray(256)
             struct.pack_into("<H", new_inode, 0, INODE_MODE_FILE | INODE_PERM_OWNER_R | INODE_PERM_OWNER_W | INODE_PERM_GROUP_R | INODE_PERM_OTHERS_R)
-            struct.pack_into("<I", new_inode, 4, len(wav_bytes))
+            struct.pack_into("<I", new_inode, 4, len(file_bytes))
             struct.pack_into("<H", new_inode, 26, 1)
-            write_file_bytes(f, new_inode, wav_bytes, block_bitmap, counters)
+            write_file_bytes(f, new_inode, file_bytes, block_bitmap, counters)
             write_inode(f, new_inode_num, new_inode)
             entry = struct.pack(DIRECTORY_ENTRY_FMT, new_inode_num, DIRENT_SIZE, len(filename), DIRENT_TYPE_FILE, filename.encode().ljust(252, b"\x00"))
             root_dir += entry

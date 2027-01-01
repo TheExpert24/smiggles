@@ -2,6 +2,8 @@
 
 extern int install_boot_pngs(unsigned int mb_magic,
                              unsigned int mb_info_addr);
+extern int install_boot_audio(unsigned int mb_magic,
+                              unsigned int mb_info_addr);
 
 extern int fs_runtime_ensure_newfs(void);
 
@@ -587,6 +589,10 @@ void kernel_main(unsigned int mb_magic, unsigned int mb_info_addr) {
     }
     if (!install_boot_pngs(mb_magic, mb_info_addr)) {
         print_string("Boot: warning: could not install PNG sample files",
+                     -1, video, &boot_cursor, COLOR_LIGHT_GRAY);
+    }
+    if (!install_boot_audio(mb_magic, mb_info_addr)) {
+        print_string("Boot: warning: could not install audio sample files",
                      -1, video, &boot_cursor, COLOR_LIGHT_GRAY);
     }
     print_string("Boot: validating filesystem state...", -1, video, &boot_cursor, COLOR_LIGHT_GRAY);

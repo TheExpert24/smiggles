@@ -1,6 +1,7 @@
 #include "kernel.h"
 #include "include/display.h"
 #include "include/png.h"
+#include "include/music_player.h"
 #include "filesystem_new.h"
 
 #define GUI_GRAY 0xC0C0C0
@@ -9,6 +10,12 @@
 #define GUI_BLACK 0x000000
 #define GUI_DESKTOP 0x009D9D
 #define GUI_BLUE 0x000080
+#define GUI_MUSIC_ICON_DARK 0x4A4F55
+#define GUI_MUSIC_ICON_LIGHT 0xE6E8EA
+#define GUI_MUSIC_SEEK_FILL GUI_BLUE
+#define GUI_MUSIC_VOLUME_WIDTH 60
+#define GUI_MUSIC_BUTTON_WIDTH 40
+#define GUI_MUSIC_BUTTON_HEIGHT 36
 #define GUI_TOPBAR_HEIGHT 48
 #define GUI_MAX_WINDOWS 8
 #define GUI_TEXT_CAPACITY 2048
@@ -40,6 +47,8 @@ typedef struct {
     int browser_scroll;
     char image_path[256];
     char image_status[80];
+    char music_path[256];
+    char music_status[80];
 } GuiWindow;
 
 typedef struct {
@@ -340,11 +349,26 @@ static int gui_browser_is_png_file(const char* name) {
            (name[length - 1] == 'g' || name[length - 1] == 'G');
 }
 
+static int gui_browser_is_wav_file(const char* name) {
+    int length = 0;
+    while (name[length]) length++;
+    return length >= 4 && name[length - 4] == '.' &&
+           (name[length - 3] == 'w' || name[length - 3] == 'W') &&
+           (name[length - 2] == 'a' || name[length - 2] == 'A') &&
+           (name[length - 1] == 'v' || name[length - 1] == 'V');
+}
+
 static int gui_open_document_window(GuiWindow* windows, int* active,
                                     int* next_z, int screen_width,
                                     int screen_height, const char* filename);
 static int gui_open_image_window(GuiWindow* windows, int* active,
                                  int* next_z, const char* filename);
+static int gui_create_music_window(GuiWindow* windows, int* active,
+                                   int* next_z, int screen_width,
+                                   int screen_height);
+static int gui_open_music_file(GuiWindow* windows, int* active, int* next_z,
+                               int screen_width, int screen_height,
+                               const char* filename);
 
 static int gui_browser_activate(char* path, int* selected, int* scroll,
                                 GuiWindow* windows, int* active, int* next_z,
@@ -369,6 +393,25 @@ static int gui_browser_activate(char* path, int* selected, int* scroll,
         *scroll = 0;
         gui_browser_reload(path);
         return 0;
+    }
+    if (*active >= 0 && *active < GUI_MAX_WINDOWS &&
+        windows[*active].used && windows[*active].type == 5 &&
+        !gui_browser_is_wav_file(entry->name)) {
+        str_copy(windows[*active].music_status,
+                 "Choose a .wav file", sizeof(windows[*active].music_status));
+        str_copy(gui_browser_status, "Choose a .wav file",
+                 sizeof(gui_browser_status));
+        return 0;
+    }
+    if (gui_browser_is_wav_file(entry->name)) {
+        if (!gui_open_music_file(windows, active, next_z,
+                                 screen_width, screen_height, target)) {
+            str_copy(gui_browser_status, "Could not play WAV file",
+                     sizeof(gui_browser_status));
+            return 0;
+        }
+        gui_browser_status[0] = '\0';
+        return 1;
     }
     if (gui_browser_is_png_file(entry->name)) {
         if (!gui_open_image_window(windows, active, next_z,
@@ -640,6 +683,85 @@ static int gui_open_image_window(
     *active = slot;
     return 1;
 }
+
+static int gui_create_music_window(GuiWindow* windows, int* active,
+                                   int* next_z, int screen_width,
+                                   int screen_height) {
+    int slot = -1;
+    for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+        if (windows[i].used && windows[i].type == 5) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+            if (!windows[i].used) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot < 0) return -1;
+
+    if (!windows[slot].used) {
+        int width = screen_width < 784
+            ? (int)screen_width - 16 : 768;
+        int height = screen_height < 286
+            ? (int)screen_height - GUI_TOPBAR_HEIGHT - 8 : 230;
+        if (width < 240) width = (int)screen_width;
+        if (height < 180) height = (int)screen_height - GUI_TOPBAR_HEIGHT;
+        windows[slot].used = 1;
+        windows[slot].type = 5;
+        windows[slot].x = ((int)screen_width - width) / 2;
+        windows[slot].y = GUI_TOPBAR_HEIGHT +
+            ((int)screen_height - GUI_TOPBAR_HEIGHT - height) / 2;
+        windows[slot].w = width;
+        windows[slot].h = height;
+        windows[slot].maximized = 0;
+        windows[slot].music_path[0] = '\0';
+        str_copy(windows[slot].music_status,
+                 "Open a WAV file from File > Open",
+                 sizeof(windows[slot].music_status));
+    }
+    windows[slot].z = (*next_z)++;
+    *active = slot;
+    return slot;
+}
+
+static const char* gui_music_open_error(int result) {
+    if (result == MUSIC_PLAYER_FILE_ERROR) return "Could not open WAV file";
+    if (result == MUSIC_PLAYER_FORMAT_ERROR)
+        return "Unsupported WAV: use mono 16-bit PCM";
+    if (result == MUSIC_PLAYER_MEMORY_ERROR)
+        return "WAV too large or memory unavailable";
+    if (result == MUSIC_PLAYER_DEVICE_ERROR)
+        return "Audio device unavailable";
+    if (result == MUSIC_PLAYER_STREAM_ERROR)
+        return "Audio playback failed";
+    return "Could not play WAV file";
+}
+
+static int gui_open_music_file(GuiWindow* windows, int* active, int* next_z,
+                               int screen_width, int screen_height,
+                               const char* filename) {
+    int slot = gui_create_music_window(
+        windows, active, next_z, screen_width, screen_height);
+    if (slot < 0) return 0;
+
+    int result = music_player_open(filename);
+    if (result != MUSIC_PLAYER_OK) {
+        windows[slot].music_path[0] = '\0';
+        str_copy(windows[slot].music_status, gui_music_open_error(result),
+                 sizeof(windows[slot].music_status));
+        return 0;
+    }
+    str_copy(windows[slot].music_path, filename,
+             sizeof(windows[slot].music_path));
+    windows[slot].music_status[0] = '\0';
+    return 1;
+}
+
 static int gui_save_as_document(int index, const char* filename) {
     GuiDocument* doc = &documents[index];
 
@@ -716,6 +838,70 @@ static void gui_draw_button(int x, int y, int w, int h) {
                           GUI_GRAY, GUI_DARK);
 }
 
+static void gui_music_draw_triangle(int x, int y, int direction,
+                                    uint32_t color) {
+    for (int row = 0; row < 13; row++) {
+        int half = row <= 6 ? row : 12 - row;
+        int start = direction > 0 ? x : x + 12 - half;
+        display_draw_rect((uint32_t)start, (uint32_t)(y + row),
+                          (uint32_t)(half + 1), 1u, color);
+    }
+}
+
+static void gui_music_draw_icon_color(int x, int y, int button,
+                                      int playing, uint32_t color) {
+    int icon_y = y + 8;
+
+    switch (button) {
+        case 0:
+            gui_music_draw_triangle(x + 5, icon_y, -1, color);
+            gui_music_draw_triangle(x + 19, icon_y, -1, color);
+            break;
+        case 1:
+            if (playing) {
+                display_draw_rect((uint32_t)(x + 12), (uint32_t)icon_y,
+                                  4u, 13u, color);
+                display_draw_rect((uint32_t)(x + 23), (uint32_t)icon_y,
+                                  4u, 13u, color);
+            } else {
+                gui_music_draw_triangle(x + 13, icon_y, 1, color);
+            }
+            break;
+        case 2:
+            gui_music_draw_triangle(x + 5, icon_y, 1, color);
+            gui_music_draw_triangle(x + 19, icon_y, 1, color);
+            break;
+    }
+}
+
+static void gui_music_draw_icon(int x, int y, int button, int playing) {
+    gui_music_draw_icon_color(x - 1, y - 1, button, playing,
+                              GUI_MUSIC_ICON_LIGHT);
+    gui_music_draw_icon_color(x, y, button, playing,
+                              GUI_MUSIC_ICON_DARK);
+}
+
+static void gui_music_draw_speaker(int x, int y, int enabled) {
+    uint32_t color = GUI_MUSIC_ICON_DARK;
+    display_draw_rect((uint32_t)x, (uint32_t)(y + 9), 4u, 10u, color);
+    display_draw_rect((uint32_t)(x + 4), (uint32_t)(y + 5),
+                      5u, 18u, color);
+    display_draw_line((uint32_t)(x + 9), (uint32_t)(y + 6),
+                      (uint32_t)(x + 14), (uint32_t)(y + 2), color);
+    display_draw_line((uint32_t)(x + 14), (uint32_t)(y + 2),
+                      (uint32_t)(x + 14), (uint32_t)(y + 26), color);
+    display_draw_line((uint32_t)(x + 14), (uint32_t)(y + 26),
+                      (uint32_t)(x + 9), (uint32_t)(y + 22), color);
+    if (enabled) {
+        display_draw_line((uint32_t)(x + 17), (uint32_t)(y + 9),
+                          (uint32_t)(x + 20), (uint32_t)(y + 12), color);
+        display_draw_line((uint32_t)(x + 20), (uint32_t)(y + 12),
+                          (uint32_t)(x + 20), (uint32_t)(y + 16), color);
+        display_draw_line((uint32_t)(x + 20), (uint32_t)(y + 16),
+                          (uint32_t)(x + 17), (uint32_t)(y + 19), color);
+    }
+}
+
 static int gui_rect_contains(int px, int py, int x, int y, int w, int h) {
     return px >= x && py >= y && px < x + w && py < y + h;
 }
@@ -768,7 +954,7 @@ static void gui_draw_applications_menu(int open) {
     int x = 220;
     int y = GUI_TOPBAR_HEIGHT;
     int w = 176;
-    int h = 104;
+    int h = 128;
 
     display_draw_rect(x, y, w, h, GUI_GRAY);
     gui_draw_beveled_rect(x, y, w, h, GUI_LIGHT, GUI_BLACK);
@@ -777,6 +963,7 @@ static void gui_draw_applications_menu(int open) {
     display_draw_text(x + 10, y + 33, "Terminal", GUI_BLACK);
     display_draw_text(x + 10, y + 57, "File Browser", GUI_BLACK);
     display_draw_text(x + 10, y + 81, "Image Viewer", GUI_BLACK);
+    display_draw_text(x + 10, y + 105, "Music Player", GUI_BLACK);
 }
 
 static void gui_draw_wallpaper_menu(int open, int selected,
@@ -1164,6 +1351,243 @@ static void gui_draw_image_file_menu(int wx, int wy) {
     display_draw_rect(x, y, 112, 32, GUI_GRAY);
     gui_draw_beveled_rect(x, y, 112, 32, GUI_LIGHT, GUI_BLACK);
     display_draw_text(x + 10, y + 9, "Open...", GUI_BLACK);
+}
+
+static void gui_music_seek_geometry(int wx, int wy, int w, int h,
+                                    int* x, int* y, int* width) {
+    *x = wx + 30;
+    *y = wy + h * 40 / 100;
+    *width = w - 60;
+    if (*width < 1) *width = 1;
+}
+
+static int gui_music_button_x(int wx, int button) {
+    return wx + 12 + button * 44;
+}
+
+static int gui_music_volume_x(int wx, int w) {
+    return wx + w - 90;
+}
+
+static int gui_music_position_from_x(int x, int width, int mouse_x,
+                                     uint32_t total_bytes) {
+    if (width <= 0 || total_bytes == 0) return 0;
+    int delta = mouse_x - x;
+    if (delta < 0) delta = 0;
+    if (delta > width) delta = width;
+    uint32_t span = (uint32_t)width;
+    uint32_t position = (total_bytes / span) * (uint32_t)delta +
+        ((total_bytes % span) * (uint32_t)delta) / span;
+    return (int)(position & ~1u);
+}
+
+static uint32_t gui_music_progress_ratio(uint32_t position,
+                                         uint32_t total_bytes) {
+    if (total_bytes == 0 || position == 0) return 0;
+    if (position >= total_bytes) return 1000;
+
+    uint32_t low = 0;
+    uint32_t high = 1000;
+    while (low < high) {
+        uint32_t middle = (low + high + 1u) / 2u;
+        uint32_t threshold = (total_bytes / 1000u) * middle +
+            ((total_bytes % 1000u) * middle + 999u) / 1000u;
+        if (position >= threshold)
+            low = middle;
+        else
+            high = middle - 1u;
+    }
+    return low;
+}
+
+static void gui_music_format_time(uint32_t position, uint32_t byte_rate,
+                                  char* output) {
+    uint32_t seconds = byte_rate ? position / byte_rate : 0;
+    char minutes_text[12];
+    char seconds_text[12];
+    int_to_str((int)(seconds / 60u), minutes_text);
+    int_to_str((int)(seconds % 60u), seconds_text);
+    int out = 0;
+    for (int i = 0; minutes_text[i]; i++) output[out++] = minutes_text[i];
+    output[out++] = ':';
+    if (seconds % 60u < 10u) output[out++] = '0';
+    for (int i = 0; seconds_text[i]; i++) output[out++] = seconds_text[i];
+    output[out] = '\0';
+}
+
+static void gui_draw_music_player(int wx, int wy, int w, int h,
+                                  uint32_t screen_width,
+                                  uint32_t screen_height,
+                                  const GuiWindow* window) {
+    gui_draw_window(wx, wy, w, h, screen_width, screen_height);
+    display_draw_rect(wx + 6, wy + 3, w - 50, 18, GUI_BLUE);
+    display_draw_rect((uint32_t)(wx + 9), (uint32_t)(wy + 5),
+                      14u, 14u, 0x006080);
+    display_draw_rect((uint32_t)(wx + 11), (uint32_t)(wy + 7),
+                      10u, 10u, GUI_LIGHT);
+    display_draw_rect((uint32_t)(wx + 13), (uint32_t)(wy + 9),
+                      2u, 6u, GUI_BLUE);
+    display_draw_rect((uint32_t)(wx + 17), (uint32_t)(wy + 10),
+                      2u, 5u, GUI_BLUE);
+    display_draw_text(wx + 28, wy + 5, "Music Player", GUI_LIGHT);
+    display_draw_rect((uint32_t)(wx + 9), (uint32_t)(wy + 24),
+                      (uint32_t)(w - 18), 18u, GUI_GRAY);
+    display_draw_text((uint32_t)(wx + 16), (uint32_t)(wy + 26),
+                      "File", GUI_BLACK);
+    display_draw_rect((uint32_t)(wx + 16), (uint32_t)(wy + 52),
+                      (uint32_t)(w - 32), 2u, 0xF4F4F4);
+
+    MusicPlayerStatus status;
+    music_player_get_status(&status);
+    int seek_x;
+    int seek_y;
+    int seek_width;
+    gui_music_seek_geometry(wx, wy, w, h, &seek_x, &seek_y, &seek_width);
+    int info_y = wy + 49;
+    if (window->music_path[0]) {
+        int name_start = 0;
+        for (int i = 0; window->music_path[i]; i++)
+            if (window->music_path[i] == '/') name_start = i + 1;
+        display_draw_text((uint32_t)(wx + 16), (uint32_t)info_y,
+                          window->music_path + name_start, GUI_BLACK);
+    } else {
+        display_draw_text(
+            (uint32_t)(wx + 16), (uint32_t)info_y,
+            window->music_status[0]
+                ? window->music_status
+                : "Open a WAV file from File > Open",
+            GUI_DARK);
+    }
+
+    const char* playback_text = "";
+    uint32_t playback_color = GUI_DARK;
+    if (status.state == MUSIC_PLAYER_PLAYING) {
+        playback_text = "Playing";
+    } else if (status.state == MUSIC_PLAYER_PAUSED) {
+        playback_text = "Paused";
+    } else if (status.state == MUSIC_PLAYER_FINISHED) {
+        playback_text = "Finished";
+    } else if (status.state == MUSIC_PLAYER_ERROR) {
+        playback_text = "Error";
+        playback_color = 0x800000;
+    } else if (window->music_path[0]) {
+        playback_text = "Stopped";
+    }
+    if (playback_text[0])
+        display_draw_text((uint32_t)(wx + w - 84), (uint32_t)info_y,
+                          playback_text, playback_color);
+
+    char elapsed[16];
+    char duration[16];
+    gui_music_format_time(status.position_bytes, status.byte_rate, elapsed);
+    gui_music_format_time(status.total_bytes, status.byte_rate, duration);
+    display_draw_text((uint32_t)seek_x, (uint32_t)(seek_y - 17), elapsed,
+                      GUI_BLACK);
+    int duration_x = seek_x + seek_width - 45;
+    if (duration_x < seek_x) duration_x = seek_x;
+    display_draw_text((uint32_t)duration_x, (uint32_t)(seek_y - 17),
+                      duration, GUI_BLACK);
+
+    gui_draw_inset(seek_x, seek_y, seek_width, 18);
+    display_draw_rect((uint32_t)(seek_x + 2), (uint32_t)(seek_y + 2),
+                      (uint32_t)(seek_width - 4), 14u, GUI_LIGHT);
+    uint32_t ratio = gui_music_progress_ratio(
+        status.position_bytes, status.total_bytes);
+    int inner_width = seek_width - 4;
+    int filled = (int)((uint32_t)inner_width * ratio / 1000u);
+    if (filled > 0)
+        display_draw_rect((uint32_t)(seek_x + 2), (uint32_t)(seek_y + 2),
+                          (uint32_t)filled, 14u, GUI_MUSIC_SEEK_FILL);
+    int seek_thumb_width = 14;
+    int seek_thumb_x = seek_x + 2 + filled - seek_thumb_width / 2;
+    if (seek_thumb_x < seek_x + 1) seek_thumb_x = seek_x + 1;
+    if (seek_thumb_x > seek_x + seek_width - seek_thumb_width - 1)
+        seek_thumb_x = seek_x + seek_width - seek_thumb_width - 1;
+    gui_draw_button(seek_thumb_x, seek_y - 6,
+                    seek_thumb_width, 30);
+    display_draw_line((uint32_t)(seek_thumb_x + 5),
+                      (uint32_t)(seek_y - 2),
+                      (uint32_t)(seek_thumb_x + 5),
+                      (uint32_t)(seek_y + 20), GUI_DARK);
+    display_draw_line((uint32_t)(seek_thumb_x + 8),
+                      (uint32_t)(seek_y - 2),
+                      (uint32_t)(seek_thumb_x + 8),
+                      (uint32_t)(seek_y + 20), GUI_LIGHT);
+
+    int divider_y = wy + h - 67;
+    display_draw_rect((uint32_t)(wx + 6), (uint32_t)divider_y,
+                      (uint32_t)(w - 12), 1u, GUI_DARK);
+    display_draw_rect((uint32_t)(wx + 6), (uint32_t)(divider_y + 1),
+                      (uint32_t)(w - 12), 1u, GUI_LIGHT);
+
+    int controls_y = wy + h - 53;
+    int playing = status.state == MUSIC_PLAYER_PLAYING;
+    for (int i = 0; i < 3; i++) {
+        int button_x = gui_music_button_x(wx, i);
+        gui_draw_button(button_x, controls_y,
+                        GUI_MUSIC_BUTTON_WIDTH, GUI_MUSIC_BUTTON_HEIGHT);
+        gui_music_draw_icon(button_x, controls_y, i, playing);
+    }
+
+    int volume_x = gui_music_volume_x(wx, w);
+    gui_music_draw_speaker(volume_x - 42, controls_y + 4,
+                           status.volume_percent > 0);
+    gui_draw_inset(volume_x, controls_y + 13,
+                   GUI_MUSIC_VOLUME_WIDTH, 10);
+    display_draw_rect((uint32_t)(volume_x + 2),
+                      (uint32_t)(controls_y + 15),
+                      GUI_MUSIC_VOLUME_WIDTH - 4, 6u, GUI_LIGHT);
+    int volume_fill =
+        (GUI_MUSIC_VOLUME_WIDTH - 4) * status.volume_percent / 100;
+    if (volume_fill > 0)
+        display_draw_rect((uint32_t)(volume_x + 2),
+                          (uint32_t)(controls_y + 15),
+                          (uint32_t)volume_fill, 6u,
+                          GUI_MUSIC_SEEK_FILL);
+    int volume_thumb_x = volume_x + 2 + volume_fill - 5;
+    if (volume_thumb_x < volume_x + 1)
+        volume_thumb_x = volume_x + 1;
+    if (volume_thumb_x > volume_x + GUI_MUSIC_VOLUME_WIDTH - 11)
+        volume_thumb_x = volume_x + GUI_MUSIC_VOLUME_WIDTH - 11;
+    gui_draw_button(volume_thumb_x, controls_y + 5, 10, 26);
+}
+
+static void gui_music_seek_to_mouse(int wx, int wy, int w, int h,
+                                    int mouse_x) {
+    MusicPlayerStatus status;
+    music_player_get_status(&status);
+    int seek_x;
+    int seek_y;
+    int seek_width;
+    gui_music_seek_geometry(wx, wy, w, h, &seek_x, &seek_y, &seek_width);
+    music_player_seek((uint32_t)gui_music_position_from_x(
+        seek_x, seek_width, mouse_x, status.total_bytes));
+}
+
+static void gui_music_volume_to_mouse(int wx, int w, int mouse_x) {
+    int volume_x = gui_music_volume_x(wx, w);
+    int delta = mouse_x - volume_x;
+    if (delta < 0) delta = 0;
+    if (delta > GUI_MUSIC_VOLUME_WIDTH)
+        delta = GUI_MUSIC_VOLUME_WIDTH;
+    music_player_set_volume(delta * 100 / GUI_MUSIC_VOLUME_WIDTH);
+}
+
+static void gui_music_step(int direction) {
+    MusicPlayerStatus status;
+    music_player_get_status(&status);
+    if (!status.total_bytes || !status.byte_rate) return;
+    uint32_t step = status.byte_rate * 5u;
+    uint32_t position = status.position_bytes;
+    if (direction < 0) {
+        position = position > step ? position - step : 0;
+    } else if (position + step < position ||
+               position + step > status.total_bytes) {
+        position = status.total_bytes;
+    } else {
+        position += step;
+    }
+    music_player_seek(position);
 }
 
 static void gui_draw_image_view(int wx, int wy, int w, int h,
@@ -1675,6 +2099,7 @@ void gui_run_test_window(void) {
     if (screen_width == 0u || screen_height == 0u || bpp == 0u) {
         return;
     }
+    music_player_close();
     gui_browser_cached_path[0] = '\0';
     gui_browser_status[0] = '\0';
     png_release(&gui_desktop_wallpaper);
@@ -1693,11 +2118,15 @@ void gui_run_test_window(void) {
         windows[i].browser_scroll = 0;
         windows[i].image_path[0] = '\0';
         windows[i].image_status[0] = '\0';
+        windows[i].music_path[0] = '\0';
+        windows[i].music_status[0] = '\0';
     }
     int active = 0;
     int next_z = 1;
     int dragging = 0;
     int resizing = 0;
+    int music_seek_dragging = 0;
+    int music_volume_dragging = 0;
     int drag_dx = 0;
     int drag_dy = 0;
     int resize_start_x = 0;
@@ -1757,6 +2186,7 @@ void gui_run_test_window(void) {
     int mouse_y = (int)screen_height / 2;
 
     while (1) {
+        music_player_update();
         gui_frame++;
         cursor_blink_counter++;
         if (cursor_blink_counter >= 9) {
@@ -1796,6 +2226,14 @@ void gui_run_test_window(void) {
                             windows[i].x, windows[i].y, windows[i].w,
                             windows[i].h, screen_width, screen_height,
                             &windows[i], &gui_images[i]);
+                        if (i == active && file_menu_open)
+                            gui_draw_image_file_menu(windows[i].x,
+                                                     windows[i].y);
+                    } else if (windows[i].type == 5) {
+                        gui_draw_music_player(
+                            windows[i].x, windows[i].y, windows[i].w,
+                            windows[i].h, screen_width, screen_height,
+                            &windows[i]);
                         if (i == active && file_menu_open)
                             gui_draw_image_file_menu(windows[i].x,
                                                      windows[i].y);
@@ -2199,45 +2637,55 @@ void gui_run_test_window(void) {
                     }
                 } else if (applications_menu_open &&
                            gui_rect_contains(mouse_x, mouse_y, 220,
-                               GUI_TOPBAR_HEIGHT, 176, 104)) {
-                    int app_type = mouse_y < GUI_TOPBAR_HEIGHT + 28 ? 1 :
-                                   mouse_y < GUI_TOPBAR_HEIGHT + 52 ? 2 :
-                                   mouse_y < GUI_TOPBAR_HEIGHT + 76 ? 3 : 4;
-                    for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
-                        if (!windows[i].used) {
-                            file_menu_open = 0;
-                            windows[i].used = 1;
-                            windows[i].type = app_type;
-                            windows[i].x = 100 + i * 18;
-                            windows[i].y = 80 + i * 18;
-                            windows[i].w = 480;
-                            windows[i].h = 320;
-                            windows[i].maximized = 0;
-                            windows[i].z = next_z++;
-                            if (app_type == 1) {
-                                documents[i].length = 0;
-                                documents[i].cursor = 0;
-                                documents[i].text[0] = '\0';
-                                documents[i].modified = 0;
-                                documents[i].filename[0] = '\0';
-                            } else if (app_type == 2) {
-                                terminals[i].input_length = 0;
-                                terminals[i].input[0] = '\0';
-                                terminals[i].output_length = 0;
-                                terminals[i].output[0] = '\0';
-                            } else if (app_type == 3) {
-                                str_copy(windows[i].browser_path, "/",
-                                         sizeof(windows[i].browser_path));
-                                windows[i].browser_selected = -1;
-                                windows[i].browser_scroll = 0;
-                            } else {
-                                windows[i].image_path[0] = '\0';
-                                windows[i].image_status[0] = '\0';
-                            }
-                            active = i;
+                               GUI_TOPBAR_HEIGHT, 176, 128)) {
+                    int app_type = mouse_y < GUI_TOPBAR_HEIGHT + 24 ? 1 :
+                                   mouse_y < GUI_TOPBAR_HEIGHT + 48 ? 2 :
+                                   mouse_y < GUI_TOPBAR_HEIGHT + 72 ? 3 :
+                                   mouse_y < GUI_TOPBAR_HEIGHT + 96 ? 4 : 5;
+                    file_menu_open = 0;
+                    if (app_type == 5) {
+                        if (gui_create_music_window(
+                                windows, &active, &next_z,
+                                screen_width, screen_height) >= 0) {
                             cursor_visible = 1;
                             cursor_blink_counter = 0;
-                            break;
+                        }
+                    } else {
+                        for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+                            if (!windows[i].used) {
+                                windows[i].used = 1;
+                                windows[i].type = app_type;
+                                windows[i].x = 100 + i * 18;
+                                windows[i].y = 80 + i * 18;
+                                windows[i].w = 480;
+                                windows[i].h = 320;
+                                windows[i].maximized = 0;
+                                windows[i].z = next_z++;
+                                if (app_type == 1) {
+                                    documents[i].length = 0;
+                                    documents[i].cursor = 0;
+                                    documents[i].text[0] = '\0';
+                                    documents[i].modified = 0;
+                                    documents[i].filename[0] = '\0';
+                                } else if (app_type == 2) {
+                                    terminals[i].input_length = 0;
+                                    terminals[i].input[0] = '\0';
+                                    terminals[i].output_length = 0;
+                                    terminals[i].output[0] = '\0';
+                                } else if (app_type == 3) {
+                                    str_copy(windows[i].browser_path, "/",
+                                             sizeof(windows[i].browser_path));
+                                    windows[i].browser_selected = -1;
+                                    windows[i].browser_scroll = 0;
+                                } else {
+                                    windows[i].image_path[0] = '\0';
+                                    windows[i].image_status[0] = '\0';
+                                }
+                                active = i;
+                                cursor_visible = 1;
+                                cursor_blink_counter = 0;
+                                break;
+                            }
                         }
                     }
                     applications_menu_open = 0;
@@ -2306,6 +2754,13 @@ void gui_run_test_window(void) {
                             file_menu_open &&
                             gui_rect_contains(mouse_x, mouse_y, w->x + 9,
                                               w->y + 42, 112, 32);
+                        int music_file_button_hit = w->type == 5 &&
+                            gui_rect_contains(mouse_x, mouse_y, w->x + 9,
+                                              w->y + 24, 40, 18);
+                        int music_file_dropdown_hit = w->type == 5 &&
+                            file_menu_open &&
+                            gui_rect_contains(mouse_x, mouse_y, w->x + 9,
+                                              w->y + 42, 112, 32);
                         if (w->type == 3 && !close_hit && !max_hit &&
                             !resize_hit && !title_hit) {
                             int button_y = w->y + w->h - 30;
@@ -2351,6 +2806,16 @@ void gui_run_test_window(void) {
                                 }
                             }
                         } else if (image_file_dropdown_hit) {
+                            open_dialog = 1;
+                            picker_save_mode = 0;
+                            save_as_open = 0;
+                            str_copy(picker_path, "/", sizeof(picker_path));
+                            picker_selected = -1;
+                            picker_scroll = 0;
+                            gui_browser_cached_path[0] = '\0';
+                            gui_browser_status[0] = '\0';
+                            file_menu_open = 0;
+                        } else if (music_file_dropdown_hit) {
                             open_dialog = 1;
                             picker_save_mode = 0;
                             save_as_open = 0;
@@ -2441,11 +2906,69 @@ void gui_run_test_window(void) {
                             file_menu_open = !file_menu_open;
                         } else if (image_file_button_hit) {
                             file_menu_open = !file_menu_open;
+                        } else if (music_file_button_hit) {
+                            file_menu_open = !file_menu_open;
                         } else if (file_menu_open) {
                             file_menu_open = 0;
                         }
+                        else if (w->type == 5 && !close_hit && !max_hit &&
+                                 !resize_hit && !title_hit) {
+                            int seek_x;
+                            int seek_y;
+                            int seek_width;
+                            gui_music_seek_geometry(
+                                w->x, w->y, w->w, w->h,
+                                &seek_x, &seek_y, &seek_width);
+                            int controls_y = w->y + w->h - 53;
+                            int volume_x = gui_music_volume_x(w->x, w->w);
+                            if (gui_rect_contains(mouse_x, mouse_y,
+                                                  seek_x - 2, seek_y - 7,
+                                                  seek_width + 4, 32)) {
+                                music_seek_dragging = 1;
+                                music_volume_dragging = 0;
+                                gui_music_seek_to_mouse(
+                                    w->x, w->y, w->w, w->h, mouse_x);
+                            } else if (gui_rect_contains(
+                                           mouse_x, mouse_y, volume_x,
+                                           controls_y + 3,
+                                           GUI_MUSIC_VOLUME_WIDTH, 28)) {
+                                music_volume_dragging = 1;
+                                music_seek_dragging = 0;
+                                gui_music_volume_to_mouse(
+                                    w->x, w->w, mouse_x);
+                            } else {
+                                for (int button = 0; button < 3; button++) {
+                                    int button_x = gui_music_button_x(
+                                        w->x, button);
+                                    if (!gui_rect_contains(
+                                            mouse_x, mouse_y, button_x,
+                                            controls_y,
+                                            GUI_MUSIC_BUTTON_WIDTH,
+                                            GUI_MUSIC_BUTTON_HEIGHT)) {
+                                        continue;
+                                    }
+                                    music_seek_dragging = 0;
+                                    music_volume_dragging = 0;
+                                    if (button == 0) {
+                                        gui_music_step(-1);
+                                    } else if (button == 1) {
+                                        MusicPlayerStatus status;
+                                        music_player_get_status(&status);
+                                        if (status.state ==
+                                            MUSIC_PLAYER_PLAYING)
+                                            music_player_pause();
+                                        else
+                                            music_player_play();
+                                    } else {
+                                        gui_music_step(1);
+                                    }
+                                    break;
+                                }
+                            }
+                        }
                         else if (close_hit) {
                             if (w->type == 4) png_release(&gui_images[active]);
+                            if (w->type == 5) music_player_close();
                             w->used = 0;
                         }
                         else if (max_hit) {
@@ -2485,6 +3008,8 @@ void gui_run_test_window(void) {
                 !(mouse.buttons & 1u)) {
                 dragging = 0;
                 resizing = 0;
+                music_seek_dragging = 0;
+                music_volume_dragging = 0;
                 picker_dragging = 0;
                 picker_resizing = 0;
             }
@@ -2501,10 +3026,23 @@ void gui_run_test_window(void) {
                 GuiWindow* w = &windows[active];
                 w->w = resize_start_w + mouse_x - resize_start_x;
                 w->h = resize_start_h + mouse_y - resize_start_y;
-                if (w->w < 180) w->w = 180;
-                if (w->h < 120) w->h = 120;
+                int min_width = w->type == 5 ? 420 : 180;
+                int min_height = w->type == 5 ? 190 : 120;
+                if (w->w < min_width) w->w = min_width;
+                if (w->h < min_height) w->h = min_height;
                 if (w->x + w->w > (int)screen_width) w->w = (int)screen_width - w->x;
                 if (w->y + w->h > (int)screen_height) w->h = (int)screen_height - w->y;
+            }
+            if (active >= 0 && windows[active].used &&
+                windows[active].type == 5 && !open_dialog &&
+                (mouse.buttons & 1u)) {
+                if (music_seek_dragging)
+                    gui_music_seek_to_mouse(
+                        windows[active].x, windows[active].y,
+                        windows[active].w, windows[active].h, mouse_x);
+                if (music_volume_dragging)
+                    gui_music_volume_to_mouse(
+                        windows[active].x, windows[active].w, mouse_x);
             }
             if (open_dialog && picker_dragging && (mouse.buttons & 1u)) {
                 picker_x = mouse_x - picker_drag_dx;
@@ -2626,6 +3164,16 @@ void gui_run_test_window(void) {
                         gui_browser_status[0] = '\0';
                     }
                 }
+            }
+            else if (!(scancode & 0x80) && scancode == 0x39 &&
+                     !rename_open && !open_dialog && active >= 0 &&
+                     windows[active].used && windows[active].type == 5) {
+                MusicPlayerStatus status;
+                music_player_get_status(&status);
+                if (status.state == MUSIC_PLAYER_PLAYING)
+                    music_player_pause();
+                else
+                    music_player_play();
             }
             else if (rename_open && !(scancode & 0x80)) {
                 cursor_visible = 1;
@@ -2792,6 +3340,7 @@ void gui_run_test_window(void) {
         }
     asm volatile("hlt");
     }
+    music_player_close();
     for (int i = 0; i < GUI_MAX_WINDOWS; i++)
         png_release(&gui_images[i]);
     png_release(&gui_desktop_wallpaper);
